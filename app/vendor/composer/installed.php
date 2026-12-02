@@ -3,7 +3,7 @@
         'name' => 'spaze/michalspacek.cz',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => 'a099ac6041f1e640d7ba40cb086b1e3d47c66e25',
+        'reference' => '7d9f3728932d7e6b5b77359cc4abe8d33f70ce44',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -427,7 +427,7 @@
         'spaze/michalspacek.cz' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => 'a099ac6041f1e640d7ba40cb086b1e3d47c66e25',
+            'reference' => '7d9f3728932d7e6b5b77359cc4abe8d33f70ce44',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
