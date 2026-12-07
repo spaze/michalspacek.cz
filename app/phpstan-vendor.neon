@@ -121,6 +121,13 @@ parameters:
 			allowExceptCaseInsensitiveParams:
 				1: 'md5'
 		-
+			function: 'hash()'
+			message: 'use hash() with at least SHA-256 for secure hash, or password_hash() for passwords'
+			allowIn:
+				- vendor/web-auth/cose-lib/src/Algorithm/Hash/SHA1.php
+			allowExceptCaseInsensitiveParams:
+				1: 'sha1'
+		-
 			function: 'hash_init()'
 			message: 'use hash_init() with at least SHA-256 for secure hash, or password_hash() for passwords'
 			allowIn:

@@ -59,4 +59,5 @@ return array(
     'Brick\\Math\\' => array($vendorDir . '/brick/math/src'),
     'AsyncAws\\Lambda\\' => array($vendorDir . '/async-aws/lambda/src'),
     'AsyncAws\\Core\\' => array($vendorDir . '/async-aws/core/src'),
+    'AESKW\\' => array($vendorDir . '/spomky-labs/aes-key-wrap/src'),
 );
