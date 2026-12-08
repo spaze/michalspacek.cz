@@ -144,16 +144,16 @@
         },
         {
             "name": "hollodotme/fast-cgi-client",
-            "version": "v4.0.0",
+            "version": "v4.0.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/hollodotme/fast-cgi-client.git",
-                "reference": "b65cb9ba2f12ad456478813fe1550022b171dc9f"
+                "reference": "cca38e897df76556121cfe201b7ec54f5835a266"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/hollodotme/fast-cgi-client/zipball/b65cb9ba2f12ad456478813fe1550022b171dc9f",
-                "reference": "b65cb9ba2f12ad456478813fe1550022b171dc9f",
+                "url": "https://api.github.com/repos/hollodotme/fast-cgi-client/zipball/cca38e897df76556121cfe201b7ec54f5835a266",
+                "reference": "cca38e897df76556121cfe201b7ec54f5835a266",
                 "shasum": ""
             },
             "require": {
@@ -162,9 +162,9 @@
                 "php": ">=8.0"
             },
             "require-dev": {
-                "ext-xdebug": ">=3.1",
-                "phpstan/phpstan": "^2.1",
-                "phpunit/phpunit": "^9",
+                "ext-xdebug": ">=3.5",
+                "phpstan/phpstan": "^2.3",
+                "phpunit/phpunit": "^9.6",
                 "squizlabs/php_codesniffer": "^4.0"
             },
             "type": "library",
@@ -192,7 +192,7 @@
             ],
             "support": {
                 "issues": "https://github.com/hollodotme/fast-cgi-client/issues",
-                "source": "https://github.com/hollodotme/fast-cgi-client/tree/v4.0.0"
+                "source": "https://github.com/hollodotme/fast-cgi-client/tree/v4.0.1"
             },
             "funding": [
                 {
@@ -200,8 +200,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-10-05T12:05:19+00:00",
-            "published-time": "2026-10-05T12:05:43+00:00"
+            "time": "2026-12-01T10:52:41+00:00",
+            "published-time": "2026-12-01T10:56:04+00:00"
         },
         {
             "name": "nyholm/psr7",
@@ -622,20 +622,27 @@
         },
         {
             "name": "symfony/process",
-            "version": "v8.1.12",
+            "version": "v8.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/process.git",
-                "reference": "4969fe2cf92f0075b070ab2bc0faef2734114bae"
+                "reference": "2c176461fd9614ffa1bb292ca7c95205d0e928c9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/process/zipball/4969fe2cf92f0075b070ab2bc0faef2734114bae",
-                "reference": "4969fe2cf92f0075b070ab2bc0faef2734114bae",
+                "url": "https://api.github.com/repos/symfony/process/zipball/2c176461fd9614ffa1bb292ca7c95205d0e928c9",
+                "reference": "2c176461fd9614ffa1bb292ca7c95205d0e928c9",
                 "shasum": ""
             },
             "require": {
                 "php": ">=8.4.1"
+            },
+            "conflict": {
+                "symfony/dependency-injection": "<8.1"
+            },
+            "require-dev": {
+                "symfony/config": "^7.4|^8.0",
+                "symfony/dependency-injection": "^8.1"
             },
             "type": "library",
             "autoload": {
@@ -663,7 +670,7 @@
             "description": "Executes commands in sub-processes",
             "homepage": "https://symfony.com",
             "support": {
-                "source": "https://github.com/symfony/process/tree/v8.1.12"
+                "source": "https://github.com/symfony/process/tree/v8.2.0"
             },
             "funding": [
                 {
@@ -683,8 +690,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-11-23T09:20:57+00:00",
-            "published-time": "2026-11-25T09:29:08+00:00"
+            "time": "2026-11-23T09:50:06+00:00",
+            "published-time": "2026-11-28T12:12:23+00:00"
         }
     ],
     "packages-dev": [],
