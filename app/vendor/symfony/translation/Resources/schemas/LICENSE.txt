@@ -182,3 +182,17 @@ The name and trademarks of copyright holders may NOT be used in advertising or
 publicity pertaining to the work without specific, written prior permission.
 Title to copyright in this work will at all times remain with copyright
 holders.
+
+xliff-core-1.2-subset.xsd
+=========================
+
+Subset of xliff-core-1.2-transitional.xsd, made by the Symfony project to
+validate the most common XLIFF 1.2 files faster. It is distributed under the
+notice of xliff-core-1.2-transitional.xsd, above.
+
+xliff-core-2.2.xsd
+==================
+
+Derived from xliff-core-2.0.xsd by the Symfony project, with the changes of
+XLIFF Version 2.2: https://docs.oasis-open.org/xliff/xliff-core/v2.2/
+It is distributed under the notice of xliff-core-2.0.xsd, above.

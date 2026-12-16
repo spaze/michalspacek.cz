@@ -17,6 +17,7 @@ use Predis\Connection\Aggregate\RedisCluster;
 use Predis\Connection\Aggregate\ReplicationInterface;
 use Predis\Connection\Cluster\ClusterInterface as Predis2ClusterInterface;
 use Predis\Connection\Cluster\RedisCluster as Predis2RedisCluster;
+use Predis\Connection\NodeConnectionInterface;
 use Predis\Connection\Replication\ReplicationInterface as Predis2ReplicationInterface;
 use Predis\Response\ErrorInterface;
 use Predis\Response\Status;
@@ -27,6 +28,7 @@ use Symfony\Component\Cache\Exception\CacheException;
 use Symfony\Component\Cache\Exception\InvalidArgumentException;
 use Symfony\Component\Cache\Marshaller\DefaultMarshaller;
 use Symfony\Component\Cache\Marshaller\MarshallerInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * @author Aurimas Niekis <aurimas@niekis.lt>
@@ -147,6 +149,9 @@ trait RedisTrait
                     throw new InvalidArgumentException('Invalid Redis DSN: query parameter "host" must be an array.');
                 }
                 foreach ($hosts as $host => $parameters) {
+                    if (\is_int($host)) {
+                        throw new InvalidArgumentException('Invalid Redis DSN: query parameter "host" must list hosts as keys, like "host[hostname:port]".');
+                    }
                     if (\is_string($parameters)) {
                         parse_str($parameters, $parameters);
                     }
@@ -157,10 +162,12 @@ trait RedisTrait
                     }
                     if (false === $i = strrpos($host, ':')) {
                         $hosts[$host] = ['scheme' => $tcpScheme, 'host' => $host, 'port' => 6379] + $parameters;
-                    } elseif ($port = (int) substr($host, 1 + $i)) {
+                    } elseif (str_starts_with($host, '/') && !(int) substr($host, 1 + $i)) {
+                        $hosts[$host] = ['scheme' => 'unix', 'path' => substr($host, 0, $i)] + $parameters;
+                    } elseif ($i && preg_match('/^\d++$/D', $port = substr($host, 1 + $i)) && $port = (int) $port) {
                         $hosts[$host] = ['scheme' => $tcpScheme, 'host' => substr($host, 0, $i), 'port' => $port] + $parameters;
                     } else {
-                        $hosts[$host] = ['scheme' => 'unix', 'path' => substr($host, 0, $i)] + $parameters;
+                        throw new InvalidArgumentException(\sprintf('Invalid Redis DSN: query parameter "host[%s]" must be like "host[hostname:port]" or "host[/path/to/socket:]".', $host));
                     }
                 }
                 $hosts = array_values($hosts);
@@ -314,6 +321,10 @@ trait RedisTrait
 
                         if ($address = @$sentinel->getMasterAddrByName($params['sentinel'])) {
                             [$host, $port] = $address;
+
+                            if ($tls) {
+                                $host = 'tls://'.$host;
+                            }
                         }
                     } catch (\RedisException|\Relay\Exception $redisException) {
                     }
@@ -432,7 +443,11 @@ trait RedisTrait
 
             $redis = $params['lazy'] ? RelayClusterProxy::createLazyProxy($initializer) : $initializer();
         } elseif (is_a($class, \RedisCluster::class, true)) {
-            $initializer = static function () use ($class, $params, $hosts) {
+            if ($tls && version_compare(phpversion('redis'), '5.3.2', '<')) {
+                throw new CacheException('TLS connections to Redis Cluster require the "redis" extension v5.3.2 or higher.');
+            }
+
+            $initializer = static function () use ($class, $params, $hosts, $tls) {
                 foreach ($hosts as $i => $host) {
                     $hosts[$i] = match ($host['scheme']) {
                         'tcp' => $host['host'].':'.$host['port'],
@@ -442,7 +457,8 @@ trait RedisTrait
                 }
 
                 try {
-                    $redis = new $class(null, $hosts, $params['timeout'], $params['read_timeout'], $params['persistent'], $params['auth'] ?? '', ...\defined('Redis::SCAN_PREFIX') ? [$params['ssl'] ?? null] : []);
+                    // phpredis connects over TLS to the nodes it discovers only when it is given a stream context
+                    $redis = new $class(null, $hosts, $params['timeout'], $params['read_timeout'], $params['persistent'], $params['auth'] ?? '', ...\defined('Redis::SCAN_PREFIX') ? [$params['ssl'] ?? ($tls ? [] : null)] : []);
                 } catch (\RedisClusterException $e) {
                     throw new InvalidArgumentException('Redis connection failed: '.$e->getMessage());
                 }
@@ -506,6 +522,13 @@ trait RedisTrait
                     }
                 }
             }
+            if ($tls) {
+                $params['parameters'] += ['scheme' => 'tls'];
+
+                if (isset($params['ssl'])) {
+                    $params['parameters'] += ['ssl' => $params['ssl']];
+                }
+            }
 
             if (isset($params['ssl'])) {
                 foreach ($hosts as $i => $host) {
@@ -532,6 +555,25 @@ trait RedisTrait
         }
 
         return $redis;
+    }
+
+    /**
+     * @param bool $shutdown Whether the pool is being shut down
+     */
+    public function reset(/* bool $shutdown = false */): void
+    {
+        parent::reset(...\func_get_args());
+
+        if (!\func_num_args() || !func_get_arg(0)) {
+            return;
+        }
+
+        if ($this->redis instanceof ResetInterface) {
+            // a lazy connection reconnects when it is used again
+            $this->redis->reset();
+        } elseif ($this->redis instanceof \Predis\ClientInterface && ($connection = $this->redis->getConnection()) instanceof NodeConnectionInterface && !$connection->getParameters()->persistent) {
+            $connection->disconnect();
+        }
     }
 
     protected function doFetch(array $ids): iterable

@@ -7,10 +7,10 @@
 
 namespace Latte\Essential\Nodes;
 
+use Latte\Compiler\{NodeHelpers, PrintContext, Tag};
 use Latte\Compiler\Nodes\Php\Expression\ArrayNode;
 use Latte\Compiler\Nodes\Php\ExpressionNode;
 use Latte\Compiler\Nodes\StatementNode;
-use Latte\Compiler\{PrintContext, Tag};
 
 
 /**
@@ -29,7 +29,8 @@ class ImportNode extends StatementNode
 		$node = new static;
 		$node->file = $tag->parser->parseUnquotedStringOrExpression();
 		$tag->parser->stream->tryConsume(',');
-		$node->args = $tag->parser->parseCallArguments();
+		$node->args = $tag->parser->parseArguments();
+		NodeHelpers::checkArgumentOrder($node->args);
 		return $node;
 	}
 
@@ -37,9 +38,9 @@ class ImportNode extends StatementNode
 	public function print(PrintContext $context): string
 	{
 		return $context->format(
-			'$this->createTemplate(%raw, %node? + $this->params, "import")->render() %line;',
+			'$this->createTemplate(%raw, %raw? + $this->params, "import")->render() %line;',
 			$context->ensureString($this->file, 'Template name'),
-			$this->args,
+			$context->ensureArguments($this->args),
 			$this->position,
 		);
 	}

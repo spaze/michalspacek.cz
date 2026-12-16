@@ -23,6 +23,12 @@ use Symfony\Component\TypeInfo\TypeIdentifier;
  *
  * @template T of BuiltinType<TypeIdentifier::ARRAY>|BuiltinType<TypeIdentifier::ITERABLE>|ObjectType
  *
+ * @extends Type<(
+ *     T is BuiltinType<TypeIdentifier::ARRAY> ? array :
+ *     T is BuiltinType<TypeIdentifier::ITERABLE> ? iterable :
+ *     object
+ * )>
+ *
  * @implements WrappingTypeInterface<T>
  */
 final class GenericType extends Type implements WrappingTypeInterface
@@ -59,12 +65,36 @@ final class GenericType extends Type implements WrappingTypeInterface
         return $this->variableTypes;
     }
 
+    public function isIdentifiedBy(TypeIdentifier|string ...$identifiers): bool
+    {
+        if ($this->type instanceof WrappingTypeInterface || $this->type instanceof CompositeTypeInterface) {
+            return parent::isIdentifiedBy(...$identifiers);
+        }
+
+        return $this->type->isIdentifiedBy(...$identifiers);
+    }
+
     /**
      * @param-immediately-invoked-callable $specification
      */
     public function wrappedTypeIsSatisfiedBy(callable $specification): bool
     {
         return $this->getWrappedType()->isSatisfiedBy($specification);
+    }
+
+    /**
+     * @param-immediately-invoked-callable $mapper
+     */
+    public function map(callable $mapper): Type
+    {
+        $type = $this->type->map($mapper);
+        $variableTypes = array_map(static fn (Type $t): Type => $t->map($mapper), $this->variableTypes);
+
+        if ($type === $this->type && $variableTypes === $this->variableTypes) {
+            return $mapper($this);
+        }
+
+        return $mapper(new self($type, ...$variableTypes));
     }
 
     public function __toString(): string

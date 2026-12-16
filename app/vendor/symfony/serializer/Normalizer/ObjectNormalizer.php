@@ -18,6 +18,7 @@ use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyAccessorInterface;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractorInterface;
+use Symfony\Component\PropertyInfo\PropertyNameExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyWriteInfo;
 use Symfony\Component\Serializer\Attribute\Ignore;
@@ -40,6 +41,8 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
     private static $reflectionCache = [];
     private static $isReadableCache = [];
     private static $isWritableCache = [];
+    private static array $constructorParametersCache = [];
+    private static array $acceptsArrayCache = [];
 
     protected PropertyAccessorInterface $propertyAccessor;
     protected $propertyInfoExtractor;
@@ -79,12 +82,20 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
         // methods
         $class = ($this->objectClassResolver)($object);
         $reflClass = new \ReflectionClass($class);
+        $attributesMetadata = $this->classMetadataFactory?->getMetadataFor($class)->getAttributesMetadata() ?? [];
+        $groups = $this->getGroups($context);
 
         foreach ($reflClass->getMethods(\ReflectionMethod::IS_PUBLIC) as $reflMethod) {
             $name = $reflMethod->name;
             $attributeName = $this->getAttributeNameFromAccessor($reflClass, $reflMethod, false);
+            $propertyMetadata = $attributesMetadata[$name] ?? null;
 
-            if ($this->hasPropertyForAccessor($reflMethod->getDeclaringClass(), $name) && (null === $attributeName || $this->hasAttributeNameCollision($reflClass, $attributeName, $name))) {
+            // getPropertyName() also maps setters, adders and removers and keeps acronyms like "URL", so only the method that reads a declared property can rename the attribute
+            if ($this->propertyInfoExtractor instanceof PropertyNameExtractorInterface && null !== ($propertyName = $this->propertyInfoExtractor->getPropertyName($class, $name)) && $this->hasPropertyForAccessor($reflClass, $propertyName) && $name === $this->writeInfoExtractor->getReadInfo($class, $propertyName)?->getName()) {
+                $attributeName = $propertyName;
+            }
+
+            if ($this->hasPropertyForAccessor($reflMethod->getDeclaringClass(), $name) && (null === $attributeName || $this->hasAttributeNameCollision($reflClass, $attributeName, $name) || null !== $propertyMetadata?->getSerializedName($groups) || null !== $propertyMetadata?->getSerializedPath($groups))) {
                 $attributeName = $name;
             }
 
@@ -111,11 +122,7 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
 
     protected function getAttributeValue(object $object, string $attribute, ?string $format = null, array $context = []): mixed
     {
-        $mapping = $this->classDiscriminatorResolver?->getMappingForMappedObject($object);
-
-        return $attribute === $mapping?->getTypeProperty()
-            ? $mapping
-            : $this->propertyAccessor->getValue($object, $attribute);
+        return $this->propertyAccessor->getValue($object, $attribute);
     }
 
     protected function setAttributeValue(object $object, string $attribute, mixed $value, ?string $format = null, array $context = []): void
@@ -128,6 +135,10 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
             return;
         }
 
+        if (is_iterable($value) && $this->isAdderOfExcludedCollection(($this->objectClassResolver)($object), $attribute, $format, $context)) {
+            return;
+        }
+
         try {
             $this->propertyAccessor->setValue($object, $attribute, $value);
         } catch (NoSuchPropertyException) {
@@ -135,6 +146,14 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
         } catch (PropertyAccessInvalidArgumentException $e) {
             throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('Failed to denormalize attribute "%s" value for class "%s": %s', $attribute, $object::class, $e->getMessage()), $value, $e instanceof InvalidTypeException ? [$e->expectedType] : ['unknown'], $context['deserialization_path'] ?? null, false, $e->getCode(), $e);
         }
+    }
+
+    protected function acceptsArrayForAttribute(string $class, string $attribute, array $context): bool
+    {
+        // attributes are written once the object exists, so the constructor is not a write target
+        $context = ['enable_constructor_extraction' => false] + array_intersect_key($context, ['enable_getter_setter_extraction' => true, 'enable_magic_methods_extraction' => true, 'enable_adder_remover_extraction' => true]);
+
+        return self::$acceptsArrayCache[$class.'::'.$attribute.hash('xxh128', serialize($context))] ??= $this->writeTargetAcceptsArray($class, $attribute, $context);
     }
 
     protected function isAllowedAttribute($classOrObject, string $attribute, ?string $format = null, array $context = []): bool
@@ -182,8 +201,12 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
             self::$isWritableCache = \array_slice(self::$isWritableCache, 500, null, true);
         }
 
+        // constructor parameters can be set when instantiating, even when property info reports them as not writable
         // asking PropertyInfo about attributes that the class doesn't have would fill its cache with each unknown key
-        if (null !== ($name = $this->getWritableAttributeName($class, $attribute)) && $this->propertyInfoExtractor->isWritable($class, $name, $context)) {
+        if (
+            (($context['enable_constructor_extraction'] ?? true) && $this->isConstructorParameter($class, $attribute))
+            || (null !== ($name = $this->getWritableAttributeName($class, $attribute)) && $this->propertyInfoExtractor->isWritable($class, $name, $context))
+        ) {
             return self::$isWritableCache[$cacheKey] = true;
         }
 
@@ -212,6 +235,52 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
         return property_exists($class, lcfirst($name)) || (!property_exists($class, $name) && !preg_match('/^[A-Z]{2,}/', $name)) ? lcfirst($name) : $name;
     }
 
+    /**
+     * An adder is shared by the names of its collection, like addRole() for "roles" and "role":
+     * it must not write to a collection that is excluded under another of these names.
+     */
+    private function isAdderOfExcludedCollection(string $class, string $attribute, ?string $format, array $context): bool
+    {
+        $writeInfo = $this->writeInfoExtractor->getWriteInfo($class, $attribute, ['enable_constructor_extraction' => false]);
+
+        if (!$writeInfo || PropertyWriteInfo::TYPE_ADDER_AND_REMOVER !== $writeInfo->getType()) {
+            return false;
+        }
+
+        $adder = $writeInfo->getAdderInfo()->getName();
+        $isCollectionProperty = strcasecmp($attribute, substr($adder, 3)) && property_exists($class, $attribute);
+        $allowedAttributes = $this->getAllowedAttributes($class, $context, true);
+        $names = array_merge($this->propertyInfoExtractor->getProperties($class) ?? [], $context[self::IGNORED_ATTRIBUTES] ?? $this->defaultContext[self::IGNORED_ATTRIBUTES]);
+
+        if ($this->classMetadataFactory) {
+            $names = array_merge($names, array_keys($this->classMetadataFactory->getMetadataFor($class)->getAttributesMetadata()));
+        }
+
+        foreach (array_unique($names) as $name) {
+            // the name the adder is made of, like "role" for addRole(), doesn't own the collection
+            if ($name === $attribute || !strcasecmp($name, substr($adder, 3))) {
+                continue;
+            }
+
+            // a name that isn't a property, like "persons" for getPersons(), doesn't own the collection of a property like "people"
+            if ($isCollectionProperty && !property_exists($class, $name)) {
+                continue;
+            }
+
+            if (parent::isAllowedAttribute($class, $name, $format, $context) && (false === $allowedAttributes || \in_array($name, $allowedAttributes, true))) {
+                continue;
+            }
+
+            $nameWriteInfo = $this->writeInfoExtractor->getWriteInfo($class, $name, ['enable_constructor_extraction' => false]);
+
+            if ($nameWriteInfo && PropertyWriteInfo::TYPE_ADDER_AND_REMOVER === $nameWriteInfo->getType() && !strcasecmp($adder, $nameWriteInfo->getAdderInfo()->getName())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasAttributeAccessorMethod(string $class, string $attribute): bool
     {
         $reflection = self::$reflectionCache[$class] ??= new \ReflectionClass($class);
@@ -226,6 +295,43 @@ final class ObjectNormalizer extends AbstractObjectNormalizer
             && !$method->getAttributes(Ignore::class)
             && !$method->getNumberOfRequiredParameters()
             && !\in_array((string) $method->getReturnType(), ['void', 'never'], true);
+    }
+
+    private function isConstructorParameter(string $class, string $attribute): bool
+    {
+        if (!isset(self::$constructorParametersCache[$class])) {
+            self::$constructorParametersCache[$class] = [];
+
+            foreach ((self::$reflectionCache[$class] ??= new \ReflectionClass($class))->getConstructor()?->getParameters() ?? [] as $parameter) {
+                self::$constructorParametersCache[$class][$parameter->name] = true;
+            }
+        }
+
+        return isset(self::$constructorParametersCache[$class][$attribute]);
+    }
+
+    private function writeTargetAcceptsArray(string $class, string $attribute, array $context): bool
+    {
+        $writeInfo = $this->writeInfoExtractor->getWriteInfo($class, $attribute, $context);
+
+        // adders take the elements one by one, and magic or unknown targets keep receiving an array
+        $type = match ($writeInfo?->getType()) {
+            PropertyWriteInfo::TYPE_PROPERTY => (new \ReflectionProperty($class, $writeInfo->getName()))->getType(),
+            PropertyWriteInfo::TYPE_METHOD => ((new \ReflectionMethod($class, $writeInfo->getName()))->getParameters()[0] ?? null)?->getType(),
+            default => null,
+        };
+
+        if (null === $type) {
+            return true;
+        }
+
+        foreach ($type instanceof \ReflectionUnionType ? $type->getTypes() : [$type] as $t) {
+            if ($t instanceof \ReflectionNamedType && $t->isBuiltin() && \in_array($t->getName(), ['array', 'iterable', 'mixed'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isWrittenByMethod(string $class, string $attribute, array $context): bool

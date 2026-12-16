@@ -7,6 +7,7 @@
 
 namespace Latte\Essential\Nodes;
 
+use Latte;
 use Latte\Compiler\{Node, NodeTraverser, PrintContext, Tag};
 use Latte\Compiler\Nodes\{AreaNode, StatementNode, TemplateNode};
 use Latte\Compiler\Nodes\Php\ExpressionNode;
@@ -43,9 +44,9 @@ class FirstLastSepNode extends StatementNode
 	public function print(PrintContext $context): string
 	{
 		$cond = match ($this->name) {
-			'first' => '$iterator->isFirst',
-			'last' => '$iterator->isLast',
-			'sep' => '!$iterator->isLast',
+			'first' => '$ʟ_it->isFirst',
+			'last' => '$ʟ_it->isLast',
+			'sep' => '!$ʟ_it->isLast',
 		};
 		return $context->format(
 			$this->else
@@ -81,7 +82,8 @@ class FirstLastSepNode extends StatementNode
 			if ($node instanceof ForeachNode) { // everything below is inside a loop
 				return NodeTraverser::DontTraverseChildren;
 			} elseif ($node instanceof self) {
-				trigger_error("Tag {{$node->name}} outside {foreach} is deprecated ($node->position)", E_USER_DEPRECATED);
+				$position = Latte\Helpers::guessTemplatePosition($node->position);
+				trigger_error("Tag {{$node->name}} outside {foreach} is deprecated ($position)", E_USER_DEPRECATED);
 			}
 		});
 	}

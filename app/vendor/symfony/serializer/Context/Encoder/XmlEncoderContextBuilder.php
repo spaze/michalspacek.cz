@@ -176,4 +176,24 @@ final class XmlEncoderContextBuilder implements ContextBuilderInterface
     {
         return $this->with(XmlEncoder::PRESERVE_NUMERIC_KEYS, $preserveNumericKeys);
     }
+
+    /**
+     * Configures the strings representing true and false when encoding, e.g. ['true', 'false'] or ['yes', 'no'].
+     *
+     * @param array{0: string, 1: string}|null $booleanRepr
+     */
+    public function withBooleanRepr(?array $booleanRepr): static
+    {
+        return $this->with(XmlEncoder::BOOLEAN_REPR, $booleanRepr);
+    }
+
+    /**
+     * Configures which tags must always be decoded as a collection, even when there is only one occurrence.
+     *
+     * @param list<string>|null $forceCollection
+     */
+    public function withForceCollection(?array $forceCollection): static
+    {
+        return $this->with(XmlEncoder::FORCE_COLLECTION, $forceCollection);
+    }
 }

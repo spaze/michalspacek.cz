@@ -8,7 +8,7 @@
 namespace Latte\Essential\Nodes;
 
 use Latte\CompileException;
-use Latte\Compiler\{Block, PrintContext, Tag, TemplateParser, Token};
+use Latte\Compiler\{Block, NodeHelpers, PrintContext, Tag, TemplateParser, Token};
 use Latte\Compiler\Nodes\{FragmentNode, StatementNode, TextNode};
 use Latte\Compiler\Nodes\Php\Expression\ArrayNode;
 use Latte\Compiler\Nodes\Php\{ExpressionNode, ModifierNode};
@@ -43,7 +43,8 @@ class EmbedNode extends StatementNode
 		$node->name = $tag->parser->parseUnquotedStringOrExpression();
 		$node->mode = $mode ?? ($node->name instanceof StringNode && preg_match('~[\w-]+$~DA', $node->name->value) ? 'block' : 'file');
 		$tag->parser->stream->tryConsume(',');
-		$node->args = $tag->parser->parseCallArguments();
+		$node->args = $tag->parser->parseArguments();
+		NodeHelpers::checkArgumentOrder($node->args);
 
 		$prevIndex = $parser->blockLayer;
 		$layer = $parser->blockLayer = $node->layer = count($parser->blocks);
@@ -122,7 +123,7 @@ class EmbedNode extends StatementNode
 				<<<'XX'
 					$this->enterBlockLayer(%dump, get_defined_vars()) %line; %raw
 					try {
-						$this->createTemplate(%raw, %node, "embed")->renderToContentType(%dump) %1.line;
+						$this->createTemplate(%raw, %raw, "embed")->renderToContentType(%dump) %1.line;
 					} finally {
 						$this->leaveBlockLayer();
 					}
@@ -132,7 +133,7 @@ class EmbedNode extends StatementNode
 				$this->position,
 				$imports,
 				$context->ensureString($this->name, 'Template name'),
-				$this->args,
+				$context->ensureArguments($this->args),
 				$context->getEscaper()->export(),
 			)
 			: $context->format(
@@ -140,7 +141,7 @@ class EmbedNode extends StatementNode
 					$this->enterBlockLayer(%dump, get_defined_vars()) %line; %raw
 					$this->copyBlockLayer();
 					try {
-						$this->renderBlock(%raw, %node, %dump) %1.line;
+						$this->renderBlock(%raw, %raw, %dump) %1.line;
 					} finally {
 						$this->leaveBlockLayer();
 					}
@@ -150,7 +151,7 @@ class EmbedNode extends StatementNode
 				$this->position,
 				$imports,
 				$context->ensureString($this->name, 'Block name'),
-				$this->args,
+				$context->ensureArguments($this->args),
 				$context->getEscaper()->export(),
 			);
 	}

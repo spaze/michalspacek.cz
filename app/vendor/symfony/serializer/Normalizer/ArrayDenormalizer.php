@@ -79,14 +79,6 @@ class ArrayDenormalizer implements DenormalizerInterface, DenormalizerAwareInter
         if ($valueType instanceof CollectionType) {
             $context['key_type'] = $valueType->getCollectionKeyType();
             $context['value_type'] = $valueType->getCollectionValueType();
-        } elseif ($valueType instanceof LegacyType && $valueType->isCollection()) {
-            if ($collectionKeyTypes = $valueType->getCollectionKeyTypes()) {
-                $context['key_type'] = \count($collectionKeyTypes) > 1 ? $collectionKeyTypes : $collectionKeyTypes[0];
-            }
-
-            if ($collectionValueTypes = $valueType->getCollectionValueTypes()) {
-                $context['value_type'] = $collectionValueTypes[0];
-            }
         }
 
         if (\is_array($objectsToPopulate = $context[AbstractNormalizer::OBJECT_TO_POPULATE] ?? null)) {
@@ -100,7 +92,15 @@ class ArrayDenormalizer implements DenormalizerInterface, DenormalizerAwareInter
             $objectsToPopulate = [];
         }
 
+        // writing into $data would copy it for each collected error whose trace holds it
+        $denormalized = [];
+
         foreach ($data as $key => $value) {
+            if (isset($context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions'] ?? []) + \count($context['extra_attributes_exceptions'] ?? []) >= $context['_max_collected_denormalization_errors']) {
+                // the errors collected so far are reported without denormalizing the remaining items
+                break;
+            }
+
             $subContext = $context;
             $subContext['deserialization_path'] = ($context['deserialization_path'] ?? false) ? \sprintf('%s[%s]', $context['deserialization_path'], $key) : "[$key]";
 
@@ -110,10 +110,10 @@ class ArrayDenormalizer implements DenormalizerInterface, DenormalizerAwareInter
 
             $this->validateKeyType($typeIdentifiers, $key, $subContext['deserialization_path']);
 
-            $data[$key] = $this->denormalizer->denormalize($value, $type, $format, $subContext);
+            $denormalized[$key] = $this->denormalizer->denormalize($value, $type, $format, $subContext);
         }
 
-        return $data;
+        return $denormalized;
     }
 
     public function supportsDenormalization(mixed $data, string $type, ?string $format = null, array $context = []): bool

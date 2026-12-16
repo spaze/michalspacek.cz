@@ -14,12 +14,15 @@ namespace Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Exception\InvalidArgumentException;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\TypeIdentifier;
+use Symfony\Component\TypeInfo\TypeMismatch;
 
 /**
  * @author Mathias Arlaud <mathias.arlaud@gmail.com>
  * @author Baptiste Leduc <baptiste.leduc@gmail.com>
  *
  * @template T of Type
+ *
+ * @extends Type<mixed>
  *
  * @implements CompositeTypeInterface<T>
  */
@@ -55,19 +58,9 @@ class UnionType extends Type implements CompositeTypeInterface
             }
         }
 
-        $uniqueTypes = [];
-        $seenTypes = [];
-        foreach ($types as $type) {
-            $key = (string) $type;
-            // Compare objects structurally so equal instances are deduplicated.
-            if (!\in_array($type, $seenTypes[$key] ?? [])) {
-                $seenTypes[$key][] = $type;
-                $uniqueTypes[] = $type;
-            }
-        }
-
-        usort($uniqueTypes, static fn (Type $a, Type $b): int => (string) $a <=> (string) $b);
-        $this->types = $uniqueTypes;
+        $types = self::removeDuplicates($types);
+        usort($types, static fn (Type $a, Type $b): int => (string) $a <=> (string) $b);
+        $this->types = $types;
 
         $builtinTypesIdentifiers = array_map(
             static fn (BuiltinType $t): TypeIdentifier => $t->getTypeIdentifier(),
@@ -120,6 +113,63 @@ class UnionType extends Type implements CompositeTypeInterface
         return false;
     }
 
+    public function getMismatches(mixed $value): array
+    {
+        $memberMismatches = null;
+
+        foreach ($this->types as $type) {
+            if (!$mismatches = $type->getMismatches($value)) {
+                return [];
+            }
+
+            // the value is of the same kind as this member, e.g. an array for an array shape, but its contents mismatch
+            if (!array_any($mismatches, static fn (TypeMismatch $mismatch): bool => '' === $mismatch->path)) {
+                $memberMismatches = null === $memberMismatches ? $mismatches : false;
+            }
+        }
+
+        return $memberMismatches ?: [new TypeMismatch('', $this, get_debug_type($value))];
+    }
+
+    /**
+     * @param-immediately-invoked-callable $mapper
+     */
+    public function map(callable $mapper): Type
+    {
+        $types = array_map(static fn (Type $t): Type => $t->map($mapper), $this->types);
+
+        if ($types === $this->types) {
+            return $mapper($this);
+        }
+
+        // flatten mapped unions first, so that duplicates inside them are removed as well (e.g. "?int|int" must become "?int")
+        $types = self::removeDuplicates(array_merge(...array_map(static fn (Type $t): array => $t instanceof self ? $t->getTypes() : [$t], $types)));
+
+        foreach ($types as $type) {
+            if ($type instanceof BuiltinType && TypeIdentifier::MIXED === $type->getTypeIdentifier()) {
+                return $mapper($type);
+            }
+        }
+
+        // "never" adds nothing to a union, "bool" includes "true" and "false", and "object" includes all classes
+        $identifiers = array_map(static fn (Type $t): ?TypeIdentifier => $t instanceof BuiltinType ? $t->getTypeIdentifier() : null, $types);
+        $hasBool = \in_array(TypeIdentifier::BOOL, $identifiers, true) || (\in_array(TypeIdentifier::TRUE, $identifiers, true) && \in_array(TypeIdentifier::FALSE, $identifiers, true));
+        $hasObject = \in_array(TypeIdentifier::OBJECT, $identifiers, true);
+
+        $types = array_values(array_filter($types, static fn (Type $t): bool => match (true) {
+            $t instanceof ObjectType => !$hasObject,
+            !$t instanceof BuiltinType => true,
+            TypeIdentifier::NEVER === $t->getTypeIdentifier() => 1 === \count($types),
+            default => !$hasBool || !$t->getTypeIdentifier()->isBool(),
+        }));
+
+        if ($hasBool) {
+            $types[] = Type::bool();
+        }
+
+        return $mapper(1 === \count($types) ? $types[0] : Type::union(...$types));
+    }
+
     public function __toString(): string
     {
         $string = '';
@@ -131,5 +181,28 @@ class UnionType extends Type implements CompositeTypeInterface
         }
 
         return $string;
+    }
+
+    /**
+     * @template U of Type
+     *
+     * @param array<U> $types
+     *
+     * @return list<U>
+     */
+    private static function removeDuplicates(array $types): array
+    {
+        $uniqueTypes = [];
+        $seenTypes = [];
+        foreach ($types as $type) {
+            $key = (string) $type;
+            // Compare objects structurally so equal instances are deduplicated.
+            if (!\in_array($type, $seenTypes[$key] ?? [])) {
+                $seenTypes[$key][] = $type;
+                $uniqueTypes[] = $type;
+            }
+        }
+
+        return $uniqueTypes;
     }
 }

@@ -8,7 +8,7 @@
 namespace Latte\Essential\Nodes;
 
 use Latte\CompileException;
-use Latte\Compiler\{Block, PhpHelpers, PrintContext, Tag, TemplateParser};
+use Latte\Compiler\{Block, NodeHelpers, PhpHelpers, PrintContext, Tag, TemplateParser};
 use Latte\Compiler\Nodes\Php\Expression\ArrayNode;
 use Latte\Compiler\Nodes\Php\{ExpressionNode, ModifierNode, Scalar};
 use Latte\Compiler\Nodes\StatementNode;
@@ -48,7 +48,8 @@ class IncludeBlockNode extends StatementNode
 		}
 
 		$stream->tryConsume(',');
-		$node->args = $tag->parser->parseCallArguments();
+		$node->args = $tag->parser->parseArguments();
+		NodeHelpers::checkArgumentOrder($node->args);
 		$node->modifier = $tag->parser->parseModifier();
 
 		$node->parent = $tokenName->is('parent');
@@ -106,11 +107,11 @@ class IncludeBlockNode extends StatementNode
 
 		return $context->format(
 			'$this->render' . ($this->parent ? 'ParentBlock' : 'Block')
-			. '(%raw, %node? + '
+			. '(%raw, %raw? + '
 			. ($this->name === null || (isset($block) && !$block->parameters) ? 'get_defined_vars()' : '[]')
 			. '%raw) %line;',
 			$this->name === null ? 'null' : $context->ensureString($this->name, 'Block name'),
-			$this->args,
+			$context->ensureArguments($this->args),
 			$contentFilter ? ", $contentFilter" : '',
 			$this->position,
 		);
@@ -121,9 +122,9 @@ class IncludeBlockNode extends StatementNode
 	{
 		assert($this->from !== null && $this->name !== null);
 		return $context->format(
-			'$this->createTemplate(%raw, %node? + $this->params, "include")->renderToContentType(%raw, %raw) %line;',
+			'$this->createTemplate(%raw, %raw? + $this->params, "include")->renderToContentType(%raw, %raw) %line;',
 			$context->ensureString($this->from, 'Template name'),
-			$this->args,
+			$context->ensureArguments($this->args),
 			$contentFilter,
 			$context->ensureString($this->name, 'Block name'),
 			$this->position,

@@ -11,9 +11,12 @@
 
 namespace Symfony\Component\PropertyInfo\Extractor;
 
+use Symfony\Component\PropertyInfo\Attribute\WithAccessors;
+use Symfony\Component\PropertyInfo\Exception\MappingException;
 use Symfony\Component\PropertyInfo\PropertyAccessExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyInitializableExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyListExtractorInterface;
+use Symfony\Component\PropertyInfo\PropertyNameExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyReadInfo;
 use Symfony\Component\PropertyInfo\PropertyReadInfoExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
@@ -40,7 +43,7 @@ use Symfony\Component\TypeInfo\TypeResolver\TypeResolverInterface;
  *
  * @final
  */
-class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTypeExtractorInterface, PropertyAccessExtractorInterface, PropertyInitializableExtractorInterface, PropertyReadInfoExtractorInterface, PropertyWriteInfoExtractorInterface, ConstructorArgumentTypeExtractorInterface
+class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNameExtractorInterface, PropertyTypeExtractorInterface, PropertyAccessExtractorInterface, PropertyInitializableExtractorInterface, PropertyReadInfoExtractorInterface, PropertyWriteInfoExtractorInterface, ConstructorArgumentTypeExtractorInterface
 {
     /**
      * @internal
@@ -81,10 +84,26 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
     private array $arrayMutatorPrefixes;
     private int $methodReflectionFlags;
     private int $propertyReflectionFlags;
-    private InflectorInterface $inflector;
+    private ?InflectorInterface $inflector {
+        get => $this->inflector ??= new EnglishInflector();
+    }
     private array $arrayMutatorPrefixesFirst;
     private array $arrayMutatorPrefixesLast;
-    private TypeResolverInterface $typeResolver;
+    private TypeResolverInterface $typeResolver {
+        get => $this->typeResolver ??= self::createTypeResolver();
+    }
+    /** @var array<string, WithAccessors|null> */
+    private array $accessorsAttributes = [];
+    /** @var array<string, array<string, string>> */
+    private array $accessorMethodToPropertyMap = [];
+
+    /**
+     * Read infos only depend on the code and on the configuration of the extractor, so extractors that have the same configuration share them.
+     *
+     * @var array<string, PropertyReadInfo|null>
+     */
+    private static array $readInfoCache = [];
+    private string $readInfoKey;
 
     /**
      * @param string[]|null $mutatorPrefixes
@@ -105,15 +124,7 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
         $this->arrayMutatorPrefixes = $arrayMutatorPrefixes ?? self::$defaultArrayMutatorPrefixes;
         $this->methodReflectionFlags = $this->getMethodsFlags($accessFlags);
         $this->propertyReflectionFlags = $this->getPropertyFlags($accessFlags);
-        $this->inflector = $inflector ?? new EnglishInflector();
-
-        $typeContextFactory = new TypeContextFactory();
-        $this->typeResolver = TypeResolver::create([
-            \ReflectionType::class => $reflectionTypeResolver = new ReflectionTypeResolver(),
-            \ReflectionParameter::class => new ReflectionParameterTypeResolver($reflectionTypeResolver, $typeContextFactory),
-            \ReflectionProperty::class => new ReflectionPropertyTypeResolver($reflectionTypeResolver, $typeContextFactory),
-            \ReflectionFunctionAbstract::class => new ReflectionReturnTypeResolver($reflectionTypeResolver, $typeContextFactory),
-        ]);
+        $this->inflector = $inflector;
 
         $nonArrayMutatorPrefixes = array_diff($this->mutatorPrefixes, $this->arrayMutatorPrefixes);
         $this->arrayMutatorPrefixesFirst = array_merge($this->arrayMutatorPrefixes, $nonArrayMutatorPrefixes);
@@ -128,7 +139,7 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             return null;
         }
 
-        $reflectionProperties = $reflectionClass->getProperties();
+        $reflectionProperties = array_column($reflectionClass->getProperties(), null, 'name');
 
         $properties = [];
         foreach ($reflectionProperties as $reflectionProperty) {
@@ -142,17 +153,33 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
                 continue;
             }
 
-            $propertyName = $this->getPropertyName($reflectionMethod->name, $reflectionProperties);
+            $propertyName = $this->extractPropertyNameFromMethod($reflectionClass, $reflectionMethod->name, $reflectionProperties);
             if (!$propertyName || isset($properties[$propertyName])) {
                 continue;
             }
-            if ($reflectionClass->hasProperty($lowerCasedPropertyName = lcfirst($propertyName)) || (!$reflectionClass->hasProperty($propertyName) && !preg_match('/^[A-Z]{2,}/', $propertyName))) {
-                $propertyName = $lowerCasedPropertyName;
-            }
+
             $properties[$propertyName] = $propertyName;
         }
 
         return $properties ? array_values($properties) : null;
+    }
+
+    public function getPropertyName(string $class, string $method, array $context = []): ?string
+    {
+        try {
+            $reflectionMethod = new \ReflectionMethod($class, $method);
+        } catch (\ReflectionException) {
+            return null;
+        }
+
+        if ($reflectionMethod->isStatic()) {
+            return null;
+        }
+
+        $reflectionClass = $reflectionMethod->getDeclaringClass();
+        $reflectionProperties = array_column($reflectionClass->getProperties(), null, 'name');
+
+        return $this->extractPropertyNameFromMethod($reflectionClass, $method, $reflectionProperties);
     }
 
     public function getType(string $class, string $property, array $context = []): ?Type
@@ -161,6 +188,10 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             $refClass = new \ReflectionClass($class);
         } catch (\ReflectionException) {
             return null;
+        }
+
+        if (null !== $accessors = $this->getAccessorsAttribute($refClass, $property)) {
+            return $this->extractTypeFromAccessors($refClass, $class, $property, $accessors);
         }
 
         [$mutatorReflection, $prefix] = $this->getMutatorMethod($refClass, $property);
@@ -289,6 +320,10 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             return null;
         }
 
+        if (null !== $accessors = $this->getAccessorsAttribute($refClass, $property)) {
+            return null !== $accessors->setter || null !== $accessors->adder;
+        }
+
         // First test with the camelized property name
         [$reflectionMethod] = $this->getMutatorMethod($refClass, $this->camelize($property));
         if (null !== $reflectionMethod) {
@@ -328,62 +363,22 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
 
     public function getReadInfo(string $class, string $property, array $context = []): ?PropertyReadInfo
     {
+        $allowGetterSetter = (bool) ($context['enable_getter_setter_extraction'] ?? false);
+        $magicMethods = (int) ($context['enable_magic_methods_extraction'] ?? $this->magicMethodsFlags);
+        $this->readInfoKey ??= static::class.'|'.implode(',', $this->accessorPrefixes).'|'.$this->methodReflectionFlags.'|'.$this->propertyReflectionFlags.'|';
+        $key = $this->readInfoKey.$allowGetterSetter.'|'.$magicMethods.'|'.$class.'::'.$property;
+
+        if (isset(self::$readInfoCache[$key]) || \array_key_exists($key, self::$readInfoCache)) {
+            return self::$readInfoCache[$key];
+        }
+
         try {
             $reflClass = new \ReflectionClass($class);
         } catch (\ReflectionException) {
             return null;
         }
 
-        $allowGetterSetter = $context['enable_getter_setter_extraction'] ?? false;
-        $magicMethods = $context['enable_magic_methods_extraction'] ?? $this->magicMethodsFlags;
-        $allowMagicCall = (bool) ($magicMethods & self::ALLOW_MAGIC_CALL);
-        $allowMagicGet = (bool) ($magicMethods & self::ALLOW_MAGIC_GET);
-        $hasProperty = $reflClass->hasProperty($property);
-        $camelProp = $this->camelize($property);
-        $getsetter = lcfirst($camelProp); // jQuery style, e.g. read: last(), write: last($item)
-
-        $accessorMethods = array_map(static fn ($prefix) => $prefix.$camelProp, $this->accessorPrefixes);
-
-        if ($allowGetterSetter) {
-            $getterPosition = array_search('get'.$camelProp, $accessorMethods, true);
-            array_splice($accessorMethods, false === $getterPosition ? \count($accessorMethods) : $getterPosition + 1, 0, [$getsetter]);
-        }
-
-        $deferredGetsetter = null;
-
-        foreach ($accessorMethods as $methodName) {
-            if ($reflClass->hasMethod($methodName) && ($m = $reflClass->getMethod($methodName))->getModifiers() & $this->methodReflectionFlags && !$m->getNumberOfRequiredParameters() && !\in_array((string) $m->getReturnType(), ['void', 'never'], true)) {
-                if ($allowGetterSetter && $methodName === $getsetter && ($m->isStatic() || $this->isDeclaringClassType($m->getReturnType(), $m->getDeclaringClass()))) {
-                    // a method named after the property that hands back an object of the same class,
-                    // e.g. a named constructor or a derived value, cannot report the state of the
-                    // object being read; it must not win over any instance-based candidate; try it last
-                    $deferredGetsetter = $m;
-                    continue;
-                }
-
-                return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, $methodName, $this->getReadVisibilityForMethod($m), $m->isStatic(), false);
-            }
-        }
-
-        $magicGet = $allowMagicGet && $reflClass->hasMethod('__get') && ($reflClass->getMethod('__get')->getModifiers() & $this->methodReflectionFlags) ? $reflClass->getMethod('__get') : null;
-
-        if ($hasProperty && (($r = $reflClass->getProperty($property))->getModifiers() & $this->propertyReflectionFlags) && (null === $magicGet || $r->isPublic() && $r->isVirtual() && !$r->hasHook(\PropertyHookType::Get))) {
-            return new PropertyReadInfo(PropertyReadInfo::TYPE_PROPERTY, $property, $this->getReadVisibilityForProperty($r), $r->isStatic(), true);
-        }
-
-        if (null !== $magicGet) {
-            return new PropertyReadInfo(PropertyReadInfo::TYPE_PROPERTY, $property, PropertyReadInfo::VISIBILITY_PUBLIC, false, $magicGet->returnsReference());
-        }
-
-        if ($allowMagicCall && $reflClass->hasMethod('__call') && ($reflClass->getMethod('__call')->getModifiers() & $this->methodReflectionFlags)) {
-            return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, 'get'.$camelProp, PropertyReadInfo::VISIBILITY_PUBLIC, false, false);
-        }
-
-        if ($deferredGetsetter) {
-            return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, $getsetter, $this->getReadVisibilityForMethod($deferredGetsetter), $deferredGetsetter->isStatic(), false);
-        }
-
-        return null;
+        return self::$readInfoCache[$key] = $this->doGetReadInfo($reflClass, $property, $allowGetterSetter, $magicMethods);
     }
 
     public function getWriteInfo(string $class, string $property, array $context = []): ?PropertyWriteInfo
@@ -394,12 +389,34 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             return null;
         }
 
+        $allowAdderRemover = $context['enable_adder_remover_extraction'] ?? true;
+
+        $accessorsAttribute = $this->getAccessorsAttribute($reflClass, $property);
+        $adderAccessName = $accessorsAttribute?->adder;
+        $removerAccessName = $accessorsAttribute?->remover;
+
+        if ($allowAdderRemover && null !== $adderAccessName && null !== $removerAccessName) {
+            $adderMethod = $reflClass->getMethod($adderAccessName);
+            $removerMethod = $reflClass->getMethod($removerAccessName);
+
+            $mutator = new PropertyWriteInfo(PropertyWriteInfo::TYPE_ADDER_AND_REMOVER);
+            $mutator->setAdderInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $adderAccessName, $this->getWriteVisibilityForMethod($adderMethod), $adderMethod->isStatic()));
+            $mutator->setRemoverInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $removerAccessName, $this->getWriteVisibilityForMethod($removerMethod), $removerMethod->isStatic()));
+
+            return $mutator;
+        }
+
+        if (null !== $methodName = $accessorsAttribute?->setter) {
+            $method = $reflClass->getMethod($methodName);
+
+            return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $methodName, $this->getWriteVisibilityForMethod($method), $method->isStatic());
+        }
+
         $allowGetterSetter = $context['enable_getter_setter_extraction'] ?? false;
         $magicMethods = $context['enable_magic_methods_extraction'] ?? $this->magicMethodsFlags;
         $allowMagicCall = (bool) ($magicMethods & self::ALLOW_MAGIC_CALL);
         $allowMagicSet = (bool) ($magicMethods & self::ALLOW_MAGIC_SET);
         $allowConstruct = $context['enable_constructor_extraction'] ?? $this->enableConstructorExtraction;
-        $allowAdderRemover = $context['enable_adder_remover_extraction'] ?? true;
 
         $constructor = $reflClass->getConstructor();
         $errors = [];
@@ -415,30 +432,33 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
         $camelized = $this->camelize($property);
         $nonCamelized = ucfirst($property);
 
-        [$adderAccessName, $removerAccessName, $adderAndRemoverErrors] = $this->findAdderAndRemover($reflClass, $camelized);
-        if ($allowAdderRemover && null !== $adderAccessName && null !== $removerAccessName && !$this->isSingularWithExactMutator($reflClass, $camelized)) {
-            $adderMethod = $reflClass->getMethod($adderAccessName);
-            $removerMethod = $reflClass->getMethod($removerAccessName);
+        $searchAdderAndRemover = null === $adderAccessName || null === $removerAccessName;
 
-            $mutator = new PropertyWriteInfo(PropertyWriteInfo::TYPE_ADDER_AND_REMOVER);
-            $mutator->setAdderInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $adderAccessName, $this->getWriteVisibilityForMethod($adderMethod), $adderMethod->isStatic()));
-            $mutator->setRemoverInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $removerAccessName, $this->getWriteVisibilityForMethod($removerMethod), $removerMethod->isStatic()));
+        if ($searchAdderAndRemover && $allowAdderRemover) {
+            $searchAdderAndRemover = false;
+            [$adderMethod, $removerMethod, $adderAndRemoverErrors] = $this->findAdderAndRemover($reflClass, $camelized);
+            $adderAccessName = $adderMethod?->name;
+            $removerAccessName = $removerMethod?->name;
 
-            return $mutator;
+            if (null !== $adderMethod && null !== $removerMethod && !$this->isSingularWithExactMutator($reflClass, $camelized)) {
+                $mutator = new PropertyWriteInfo(PropertyWriteInfo::TYPE_ADDER_AND_REMOVER);
+                $mutator->setAdderInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $adderAccessName, $this->getWriteVisibilityForMethod($adderMethod), $adderMethod->isStatic()));
+                $mutator->setRemoverInfo(new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $removerAccessName, $this->getWriteVisibilityForMethod($removerMethod), $removerMethod->isStatic()));
+
+                return $mutator;
+            }
+
+            $errors[] = $adderAndRemoverErrors;
         }
-
-        $errors[] = $adderAndRemoverErrors;
 
         foreach ($this->mutatorPrefixes as $mutatorPrefix) {
             $methodName = $mutatorPrefix.$camelized;
 
-            [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, $methodName, 1);
-            if (!$accessible) {
+            [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $methodName, 1);
+            if (null === $method) {
                 $errors[] = $methodAccessibleErrors;
                 continue;
             }
-
-            $method = $reflClass->getMethod($methodName);
 
             if (!\in_array($mutatorPrefix, $this->arrayMutatorPrefixes, true)) {
                 return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $methodName, $this->getWriteVisibilityForMethod($method), $method->isStatic());
@@ -449,13 +469,11 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             foreach ($this->mutatorPrefixes as $mutatorPrefix) {
                 $methodName = $mutatorPrefix.$nonCamelized;
 
-                [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, $methodName, 1);
-                if (!$accessible) {
+                [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $methodName, 1);
+                if (null === $method) {
                     $errors[] = $methodAccessibleErrors;
                     continue;
                 }
-
-                $method = $reflClass->getMethod($methodName);
 
                 if (!\in_array($mutatorPrefix, $this->arrayMutatorPrefixes, true)) {
                     return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $methodName, $this->getWriteVisibilityForMethod($method), $method->isStatic());
@@ -469,10 +487,8 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
         $staticGetsetter = null;
 
         if ($allowGetterSetter) {
-            [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, $getsetter, 1);
-            if ($accessible) {
-                $method = $reflClass->getMethod($getsetter);
-
+            [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $getsetter, 1);
+            if (null !== $method) {
                 if (!$method->isStatic()) {
                     return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $getsetter, $this->getWriteVisibilityForMethod($method), false);
                 }
@@ -484,10 +500,8 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             $errors[] = $methodAccessibleErrors;
 
             if ($getsetter !== $getsetterNonCamelized) {
-                [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, $getsetterNonCamelized, 1);
-                if ($accessible) {
-                    $method = $reflClass->getMethod($getsetterNonCamelized);
-
+                [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $getsetterNonCamelized, 1);
+                if (null !== $method) {
                     if (!$method->isStatic()) {
                         return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, $getsetterNonCamelized, $this->getWriteVisibilityForMethod($method), false);
                     }
@@ -500,31 +514,40 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
 
         if ($reflClass->hasProperty($property) && ($reflClass->getProperty($property)->getModifiers() & $this->propertyReflectionFlags)) {
             $reflProperty = $reflClass->getProperty($property);
-            if ($reflProperty->isReadOnly()) {
+            // readonly properties are also protected(set), unless declared public(set)
+            if ($reflProperty->isReadOnly() && (!$reflProperty->isPublic() || $reflProperty->isProtectedSet() || $reflProperty->isPrivateSet())) {
                 $errors[] = [\sprintf('The property "%s" in class "%s" is a promoted readonly property.', $property, $reflClass->getName())];
                 $allowMagicSet = $allowMagicCall = false;
-            } elseif ($reflProperty->isPublic() || !$allowMagicSet || !$this->isMethodAccessible($reflClass, '__set', 2)[0]) {
+            } elseif ($reflProperty->isPublic() || !$allowMagicSet || null === $this->getAccessibleMethod($reflClass, '__set', 2)[0]) {
                 // PHP calls __set() for non-public properties, but never for public properties, even with private(set) or protected(set)
-                return new PropertyWriteInfo(PropertyWriteInfo::TYPE_PROPERTY, $property, $this->getWriteVisibilityForProperty($reflProperty), $reflProperty->isStatic());
+                return new PropertyWriteInfo(PropertyWriteInfo::TYPE_PROPERTY, $property, $this->getWriteVisibilityForProperty($reflProperty), $reflProperty->isStatic(), $this->propertyHasHook($reflProperty, 'set'));
             }
         }
 
         if ($allowMagicSet) {
-            [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, '__set', 2);
-            if ($accessible) {
-                return new PropertyWriteInfo(PropertyWriteInfo::TYPE_PROPERTY, $property, PropertyWriteInfo::VISIBILITY_PUBLIC, false);
+            [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, '__set', 2);
+            if (null !== $method) {
+                return new PropertyWriteInfo(PropertyWriteInfo::TYPE_PROPERTY, $property, PropertyWriteInfo::VISIBILITY_PUBLIC, false, false);
             }
 
             $errors[] = $methodAccessibleErrors;
         }
 
         if ($allowMagicCall) {
-            [$accessible, $methodAccessibleErrors] = $this->isMethodAccessible($reflClass, '__call', 2);
-            if ($accessible) {
+            [$method, $methodAccessibleErrors] = $this->getAccessibleMethod($reflClass, '__call', 2);
+            if (null !== $method) {
                 return new PropertyWriteInfo(PropertyWriteInfo::TYPE_METHOD, 'set'.$camelized, PropertyWriteInfo::VISIBILITY_PUBLIC, false);
             }
 
             $errors[] = $methodAccessibleErrors;
+        }
+
+        if ($searchAdderAndRemover) {
+            // the search is only needed for the errors it reports, which are read when nothing else is writable
+            [$adderMethod, $removerMethod, $adderAndRemoverErrors] = $this->findAdderAndRemover($reflClass, $camelized);
+            $adderAccessName = $adderMethod?->name;
+            $removerAccessName = $removerMethod?->name;
+            array_unshift($errors, $adderAndRemoverErrors);
         }
 
         if (!$allowAdderRemover && null !== $adderAccessName && null !== $removerAccessName) {
@@ -720,10 +743,18 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
         return null;
     }
 
-    private function getPropertyName(string $methodName, array $reflectionProperties): ?string
+    /**
+     * @param array<string, \ReflectionProperty> $reflectionProperties
+     */
+    private function extractPropertyNameFromMethod(\ReflectionClass $refClass, string $methodName, array $reflectionProperties): ?string
     {
+        if (null !== $propertyName = $this->getAccessorMethodFromAttribute($refClass, $reflectionProperties, $methodName)) {
+            return $propertyName;
+        }
+
         $pattern = implode('|', array_merge($this->accessorPrefixes, $this->mutatorPrefixes));
 
+        $propertyName = null;
         if ('' !== $pattern && preg_match('/^('.$pattern.')(.+)$/i', $methodName, $matches)) {
             // a lowercase first letter means the prefix is part of a longer word rather than a
             // prefix, e.g. "hash" or "cancel", so the method is not an accessor at all
@@ -731,22 +762,32 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
                 return null;
             }
 
-            if (!\in_array($matches[1], $this->arrayMutatorPrefixes, true)) {
-                return $matches[2];
-            }
+            $propertyName = $matches[2];
 
-            foreach ($reflectionProperties as $reflectionProperty) {
-                foreach ($this->inflector->singularize($reflectionProperty->name) as $name) {
-                    if (strtolower($name) === strtolower($matches[2])) {
-                        return $reflectionProperty->name;
+            if (\in_array($matches[1], $this->arrayMutatorPrefixes, true)) {
+                foreach ($reflectionProperties as $reflectionProperty) {
+                    foreach ($this->inflector->singularize($reflectionProperty->name) as $name) {
+                        if (strtolower($name) === strtolower($matches[2])) {
+                            return $reflectionProperty->name;
+                        }
                     }
                 }
             }
-
-            return $matches[2];
         }
 
-        return null;
+        if (!$propertyName) {
+            return null;
+        }
+
+        if (isset($reflectionProperties[$propertyName])) {
+            return $propertyName;
+        }
+
+        if ($refClass->hasProperty($lowerCasedPropertyName = lcfirst($propertyName)) || (!$refClass->hasProperty($propertyName) && !preg_match('/^[A-Z]{2,}/', $propertyName))) {
+            $propertyName = $lowerCasedPropertyName;
+        }
+
+        return $propertyName;
     }
 
     /**
@@ -755,7 +796,7 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
      * @param \ReflectionClass $reflClass The reflection class for the given object
      * @param string           $property  The camelized property name to singularize and probe
      *
-     * @return array{?string, ?string, list<string>} The adder method, the remover method, and any errors collected along the way
+     * @return array{?\ReflectionMethod, ?\ReflectionMethod, list<string>} The adder method, the remover method, and any errors collected along the way
      */
     private function findAdderAndRemover(\ReflectionClass $reflClass, string $property): array
     {
@@ -770,18 +811,18 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             $addMethod = $addPrefix.$singular;
             $removeMethod = $removePrefix.$singular;
 
-            [$addMethodFound, $addMethodAccessibleErrors] = $this->isMethodAccessible($reflClass, $addMethod, 1);
-            [$removeMethodFound, $removeMethodAccessibleErrors] = $this->isMethodAccessible($reflClass, $removeMethod, 1);
+            [$addMethodRefl, $addMethodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $addMethod, 1);
+            [$removeMethodRefl, $removeMethodAccessibleErrors] = $this->getAccessibleMethod($reflClass, $removeMethod, 1);
             $errors[] = $addMethodAccessibleErrors;
             $errors[] = $removeMethodAccessibleErrors;
 
-            if ($addMethodFound && $removeMethodFound) {
-                return [$addMethod, $removeMethod, []];
+            if (null !== $addMethodRefl && null !== $removeMethodRefl) {
+                return [$addMethodRefl, $removeMethodRefl, []];
             }
 
-            if ($addMethodFound && !$removeMethodFound) {
+            if (null !== $addMethodRefl && null === $removeMethodRefl) {
                 $errors[] = [\sprintf('The add method "%s" in class "%s" was found, but the corresponding remove method "%s" was not found', $addMethod, $reflClass->getName(), $removeMethod)];
-            } elseif (!$addMethodFound && $removeMethodFound) {
+            } elseif (null === $addMethodRefl && null !== $removeMethodRefl) {
                 $errors[] = [\sprintf('The remove method "%s" in class "%s" was found, but the corresponding add method "%s" was not found', $removeMethod, $reflClass->getName(), $addMethod)];
             }
         }
@@ -790,9 +831,11 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
     }
 
     /**
-     * Returns whether a method is public and has the number of required parameters and errors.
+     * Returns the method when it is public and accepts the given number of parameters, and the errors found otherwise.
+     *
+     * @return array{?\ReflectionMethod, list<string>}
      */
-    private function isMethodAccessible(\ReflectionClass $class, string $methodName, int $parameters): array
+    private function getAccessibleMethod(\ReflectionClass $class, string $methodName, int $parameters): array
     {
         $errors = [];
 
@@ -804,11 +847,21 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
             } elseif ($method->getNumberOfRequiredParameters() > $parameters || $method->getNumberOfParameters() < $parameters) {
                 $errors[] = \sprintf('The method "%s" in class "%s" requires %d arguments, but should accept only %d.', $methodName, $class->getName(), $method->getNumberOfRequiredParameters(), $parameters);
             } else {
-                return [true, $errors];
+                return [$method, $errors];
             }
         }
 
-        return [false, $errors];
+        return [null, $errors];
+    }
+
+    private function propertyHasHook(\ReflectionProperty $property, string $hookType): bool
+    {
+        return $property->hasHook(\PropertyHookType::from($hookType));
+    }
+
+    private function propertyIsVirtual(\ReflectionProperty $property): bool
+    {
+        return $property->isVirtual();
     }
 
     /**
@@ -935,6 +988,194 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
         return PropertyWriteInfo::VISIBILITY_PUBLIC;
     }
 
+    /**
+     * Resolves the type from the methods named by the attribute.
+     *
+     * A named method is used as is: the prefix gating and the singular/plural guessing that drive
+     * discovery must not second-guess a choice the application made explicit.
+     */
+    private function extractTypeFromAccessors(\ReflectionClass $refClass, string $class, string $property, WithAccessors $accessors): ?Type
+    {
+        if (null !== $accessors->adder) {
+            try {
+                $type = $this->typeResolver->resolve($refClass->getMethod($accessors->adder)->getParameters()[0]);
+
+                if (!$type instanceof CollectionType) {
+                    $type = $this->isNullableProperty($class, $property) ? Type::nullable(Type::list($type)) : Type::list($type);
+                }
+
+                return $type;
+            } catch (UnsupportedException) {
+            }
+        }
+
+        if (null !== $accessors->setter) {
+            try {
+                return $this->typeResolver->resolve($refClass->getMethod($accessors->setter)->getParameters()[0]);
+            } catch (UnsupportedException) {
+            }
+        }
+
+        if (null !== $accessors->getter) {
+            try {
+                return $this->typeResolver->resolve($refClass->getMethod($accessors->getter));
+            } catch (UnsupportedException) {
+            }
+        }
+
+        try {
+            return $this->typeResolver->resolve($refClass->getProperty($property));
+        } catch (\ReflectionException|UnsupportedException) {
+        }
+
+        return null;
+    }
+
+    private function getAccessorsAttribute(\ReflectionClass $refClass, string $property): ?WithAccessors
+    {
+        $propertyHash = $refClass->name.'::'.$property;
+
+        if (\array_key_exists($propertyHash, $this->accessorsAttributes)) {
+            return $this->accessorsAttributes[$propertyHash];
+        }
+
+        if (!$refClass->hasProperty($property)) {
+            if ($parentClass = $refClass->getParentClass()) {
+                return $this->accessorsAttributes[$propertyHash] = $this->getAccessorsAttribute($parentClass, $property);
+            }
+
+            return $this->accessorsAttributes[$propertyHash] = null;
+        }
+
+        $refProperty = $refClass->getProperty($property);
+
+        /** @var \ReflectionAttribute<WithAccessors> $refAttribute */
+        if (null === $refAttribute = $refProperty->getAttributes(WithAccessors::class)[0] ?? null) {
+            return $this->accessorsAttributes[$propertyHash] = null;
+        }
+
+        $accessorsAttribute = $refAttribute->newInstance();
+
+        $invalidAccessors = [];
+        foreach ([$accessorsAttribute->getter, $accessorsAttribute->setter, $accessorsAttribute->adder, $accessorsAttribute->remover] as $accessor) {
+            if (null !== $accessor && !$refClass->hasMethod($accessor)) {
+                $invalidAccessors[] = $accessor;
+            }
+        }
+
+        if ($invalidAccessors) {
+            throw new MappingException(\sprintf('Invalid #[WithAccessors] mapping on property "%s" of class "%s". The following methods are missing: "%s".', $refProperty->name, $refClass->name, implode('", "', $invalidAccessors)), $refClass->name, $invalidAccessors);
+        }
+
+        return $this->accessorsAttributes[$propertyHash] = $accessorsAttribute;
+    }
+
+    /**
+     * @param \ReflectionProperty[] $reflectionProperties
+     */
+    private function getAccessorMethodFromAttribute(\ReflectionClass $refClass, array $reflectionProperties, string $method): ?string
+    {
+        $className = $refClass->name;
+
+        if (!\array_key_exists($className, $this->accessorMethodToPropertyMap)) {
+            $map = [];
+            foreach ($reflectionProperties as $refProperty) {
+                if (null === $accessorsAttribute = $this->getAccessorsAttribute($refClass, $refProperty->name)) {
+                    continue;
+                }
+
+                foreach ([$accessorsAttribute->getter, $accessorsAttribute->setter, $accessorsAttribute->adder, $accessorsAttribute->remover] as $accessor) {
+                    if (null !== $accessor) {
+                        $map[$accessor] = $refProperty->name;
+                    }
+                }
+            }
+
+            $this->accessorMethodToPropertyMap[$className] = $map;
+        }
+
+        if (isset($this->accessorMethodToPropertyMap[$className][$method])) {
+            return $this->accessorMethodToPropertyMap[$className][$method];
+        }
+
+        if ($parentClass = $refClass->getParentClass()) {
+            return $this->getAccessorMethodFromAttribute($parentClass, $parentClass->getProperties(), $method);
+        }
+
+        return null;
+    }
+
+    private static function createTypeResolver(): TypeResolverInterface
+    {
+        $typeContextFactory = new TypeContextFactory();
+
+        return TypeResolver::create([
+            \ReflectionType::class => $reflectionTypeResolver = new ReflectionTypeResolver(),
+            \ReflectionParameter::class => new ReflectionParameterTypeResolver($reflectionTypeResolver, $typeContextFactory),
+            \ReflectionProperty::class => new ReflectionPropertyTypeResolver($reflectionTypeResolver, $typeContextFactory),
+            \ReflectionFunctionAbstract::class => new ReflectionReturnTypeResolver($reflectionTypeResolver, $typeContextFactory),
+        ]);
+    }
+
+    private function doGetReadInfo(\ReflectionClass $reflClass, string $property, bool $allowGetterSetter, int $magicMethods): ?PropertyReadInfo
+    {
+        if (null !== $methodName = $this->getAccessorsAttribute($reflClass, $property)?->getter) {
+            $method = $reflClass->getMethod($methodName);
+
+            return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, $methodName, $this->getReadVisibilityForMethod($method), $method->isStatic(), false);
+        }
+
+        $allowMagicCall = (bool) ($magicMethods & self::ALLOW_MAGIC_CALL);
+        $allowMagicGet = (bool) ($magicMethods & self::ALLOW_MAGIC_GET);
+        $hasProperty = $reflClass->hasProperty($property);
+        $camelProp = $this->camelize($property);
+        $getsetter = lcfirst($camelProp); // jQuery style, e.g. read: last(), write: last($item)
+
+        $accessorMethods = array_map(static fn ($prefix) => $prefix.$camelProp, $this->accessorPrefixes);
+
+        if ($allowGetterSetter) {
+            $getterPosition = array_search('get'.$camelProp, $accessorMethods, true);
+            array_splice($accessorMethods, false === $getterPosition ? \count($accessorMethods) : $getterPosition + 1, 0, [$getsetter]);
+        }
+
+        $deferredGetsetter = null;
+
+        foreach ($accessorMethods as $methodName) {
+            if ($reflClass->hasMethod($methodName) && ($m = $reflClass->getMethod($methodName))->getModifiers() & $this->methodReflectionFlags && !$m->getNumberOfRequiredParameters() && !\in_array((string) $m->getReturnType(), ['void', 'never'], true)) {
+                if ($allowGetterSetter && $methodName === $getsetter && ($m->isStatic() || $this->isDeclaringClassType($m->getReturnType(), $m->getDeclaringClass()))) {
+                    // a method named after the property that hands back an object of the same class,
+                    // e.g. a named constructor or a derived value, cannot report the state of the
+                    // object being read; it must not win over any instance-based candidate; try it last
+                    $deferredGetsetter = $m;
+                    continue;
+                }
+
+                return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, $methodName, $this->getReadVisibilityForMethod($m), $m->isStatic(), false);
+            }
+        }
+
+        $magicGet = $allowMagicGet && $reflClass->hasMethod('__get') && ($reflClass->getMethod('__get')->getModifiers() & $this->methodReflectionFlags) ? $reflClass->getMethod('__get') : null;
+
+        // PHP calls __get() for non-public and static properties
+        if ($hasProperty && (($r = $reflClass->getProperty($property))->getModifiers() & $this->propertyReflectionFlags) && (null === $magicGet || $r->isPublic() && !$r->isStatic())) {
+            return new PropertyReadInfo(PropertyReadInfo::TYPE_PROPERTY, $property, $this->getReadVisibilityForProperty($r), $r->isStatic(), true, $this->propertyHasHook($r, 'get'), $this->propertyIsVirtual($r));
+        }
+
+        if (null !== $magicGet) {
+            return new PropertyReadInfo(PropertyReadInfo::TYPE_PROPERTY, $property, PropertyReadInfo::VISIBILITY_PUBLIC, false, $magicGet->returnsReference(), false, false);
+        }
+
+        if ($allowMagicCall && $reflClass->hasMethod('__call') && ($reflClass->getMethod('__call')->getModifiers() & $this->methodReflectionFlags)) {
+            return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, 'get'.$camelProp, PropertyReadInfo::VISIBILITY_PUBLIC, false, false);
+        }
+
+        if ($deferredGetsetter) {
+            return new PropertyReadInfo(PropertyReadInfo::TYPE_METHOD, $getsetter, $this->getReadVisibilityForMethod($deferredGetsetter), $deferredGetsetter->isStatic(), false);
+        }
+
+        return null;
+    }
+
     private function isSingularWithExactMutator(\ReflectionClass $reflClass, string $camelized): bool
     {
         foreach ($this->mutatorPrefixes as $mutatorPrefix) {
@@ -942,8 +1183,8 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyTyp
                 continue;
             }
 
-            [$accessible] = $this->isMethodAccessible($reflClass, $mutatorPrefix.$camelized, 1);
-            if (!$accessible) {
+            [$method] = $this->getAccessibleMethod($reflClass, $mutatorPrefix.$camelized, 1);
+            if (null === $method) {
                 continue;
             }
 
