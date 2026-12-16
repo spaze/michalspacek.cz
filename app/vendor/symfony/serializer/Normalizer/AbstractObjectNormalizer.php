@@ -12,10 +12,13 @@
 namespace Symfony\Component\Serializer\Normalizer;
 
 use Doctrine\Persistence\Proxy as DoctrineProxy;
+use PHPStan\PhpDocParser\Parser\PhpDocParser;
 use Symfony\Component\PropertyAccess\Exception\NoSuchIndexException;
 use Symfony\Component\PropertyAccess\Exception\NoSuchPropertyException;
 use Symfony\Component\PropertyAccess\Exception\UninitializedPropertyException;
 use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\PropertyAccess\PropertyAccessor;
+use Symfony\Component\PropertyAccess\PropertyAccessorInterface;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
 use Symfony\Component\Serializer\Encoder\CsvEncoder;
@@ -31,22 +34,25 @@ use Symfony\Component\Serializer\Mapping\AttributeMetadata;
 use Symfony\Component\Serializer\Mapping\AttributeMetadataInterface;
 use Symfony\Component\Serializer\Mapping\ClassDiscriminatorFromClassMetadata;
 use Symfony\Component\Serializer\Mapping\ClassDiscriminatorResolverInterface;
-use Symfony\Component\Serializer\Mapping\ClassMetadataInterface;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactoryInterface;
 use Symfony\Component\Serializer\NameConverter\NameConverterInterface;
+use Symfony\Component\TypeInfo\Exception\InvalidArgumentException as TypeInfoInvalidArgumentException;
 use Symfony\Component\TypeInfo\Exception\LogicException as TypeInfoLogicException;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\BuiltinType;
 use Symfony\Component\TypeInfo\Type\CollectionType;
+use Symfony\Component\TypeInfo\Type\GenericType;
 use Symfony\Component\TypeInfo\Type\IntersectionType;
 use Symfony\Component\TypeInfo\Type\NullableType;
 use Symfony\Component\TypeInfo\Type\ObjectType;
 use Symfony\Component\TypeInfo\Type\TemplateType;
 use Symfony\Component\TypeInfo\Type\UnionType;
 use Symfony\Component\TypeInfo\Type\WrappingTypeInterface;
+use Symfony\Component\TypeInfo\TypeContext\TypeContext;
 use Symfony\Component\TypeInfo\TypeContext\TypeContextFactory;
 use Symfony\Component\TypeInfo\TypeIdentifier;
 use Symfony\Component\TypeInfo\TypeResolver\ReflectionTypeResolver;
+use Symfony\Component\TypeInfo\TypeResolver\StringTypeResolver;
 
 /**
  * Base class for a normalizer dealing with objects.
@@ -131,6 +137,11 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      */
     public const PRESERVE_EMPTY_OBJECTS = 'preserve_empty_objects';
 
+    /**
+     * The next types of a union are skipped once the nested values that were denormalized again exceed this many times the size of the value.
+     */
+    private const MAX_UNION_REDO_RATIO = 16;
+
     protected ?ClassDiscriminatorResolverInterface $classDiscriminatorResolver;
 
     /**
@@ -139,6 +150,10 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
     private array $typeCache = [];
     private array $attributesCache = [];
     private array $typePropertiesCache = [];
+    private array $discriminatorTypesCache = [];
+    private ?TypeContextFactory $typeContextFactory = null;
+    private ?PropertyAccessorInterface $nestedAttributesReader = null;
+    private ?PropertyAccessor $serializedPathWriter = null;
     private readonly \Closure $objectClassResolver;
 
     public function __construct(
@@ -185,9 +200,9 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
         $normalizedData = [];
         $stack = [];
+        $attributeContexts = [];
         $attributes = $this->getAttributes($data, $format, $context);
         $class = ($this->objectClassResolver)($data);
-        $classMetadata = $this->classMetadataFactory?->getMetadataFor($class);
         $attributesMetadata = $this->classMetadataFactory?->getMetadataFor($class)->getAttributesMetadata();
         if (isset($context[self::MAX_DEPTH_HANDLER])) {
             $maxDepthHandler = $context[self::MAX_DEPTH_HANDLER];
@@ -195,20 +210,22 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 throw new InvalidArgumentException(\sprintf('The "%s" given in the context is not callable.', self::MAX_DEPTH_HANDLER));
             }
         } else {
-            $maxDepthHandler = null;
+            $maxDepthHandler = $this->defaultContext[self::MAX_DEPTH_HANDLER] ?? null;
         }
+        $maxDepthEnabled = null !== $attributesMetadata && ($context[self::ENABLE_MAX_DEPTH] ?? $this->defaultContext[self::ENABLE_MAX_DEPTH] ?? false);
+        $discriminatorTypes = $this->getDiscriminatorTypes($data);
 
         foreach ($attributes as $attribute) {
             $maxDepthReached = false;
-            if (null !== $attributesMetadata && ($maxDepthReached = $this->isMaxDepthReached($attributesMetadata, $class, $attribute, $context)) && !$maxDepthHandler) {
+            if ($maxDepthEnabled && ($maxDepthReached = $this->isMaxDepthReached($attributesMetadata, $class, $attribute, $context)) && !$maxDepthHandler) {
                 continue;
             }
 
             $attributeContext = $this->getAttributeNormalizationContext($data, $attribute, $context);
 
             try {
-                $attributeValue = $attribute === $this->classDiscriminatorResolver?->getMappingForMappedObject($data)?->getTypeProperty()
-                    ? $this->classDiscriminatorResolver?->getTypeForMappedObject($data)
+                $attributeValue = \array_key_exists($attribute, $discriminatorTypes)
+                    ? $discriminatorTypes[$attribute]
                     : $this->getAttributeValue($data, $attribute, $format, $attributeContext);
             } catch (UninitializedPropertyException $e) {
                 if ($context[self::SKIP_UNINITIALIZED_VALUES] ?? $this->defaultContext[self::SKIP_UNINITIALIZED_VALUES] ?? true) {
@@ -222,14 +239,18 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             }
 
             $stack[$attribute] = $this->applyCallbacks($attributeValue, $data, $attribute, $format, $attributeContext);
+            $attributeContexts[$attribute] = $attributeContext;
         }
 
+        $groups = null !== $attributesMetadata ? $this->getGroups($context) : [];
+
         foreach ($stack as $attribute => $attributeValue) {
-            $attributeContext = $this->getAttributeNormalizationContext($data, $attribute, $context);
+            // with max depth, the contexts of the first loop miss the depth counters of the attributes that follow them
+            $attributeContext = $maxDepthEnabled ? $this->getAttributeNormalizationContext($data, $attribute, $context) : $attributeContexts[$attribute];
 
             if (!$this->serializer instanceof NormalizerInterface) {
                 if (null === $attributeValue || \is_scalar($attributeValue)) {
-                    $normalizedData = $this->updateData($normalizedData, $attribute, $attributeValue, $class, $format, $attributeContext, $attributesMetadata, $classMetadata);
+                    $this->updateData($normalizedData, $attribute, $attributeValue, $class, $format, $context, $attributeContext, $attributesMetadata, $groups);
                     continue;
                 }
                 throw new LogicException(\sprintf('Cannot normalize attribute "%s" because the injected serializer is not a normalizer.', $attribute));
@@ -237,7 +258,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
             $childContext = $this->createChildContext($attributeContext, $attribute, $format);
 
-            $normalizedData = $this->updateData($normalizedData, $attribute, $this->serializer->normalize($attributeValue, $format, $childContext), $class, $format, $attributeContext, $attributesMetadata, $classMetadata);
+            $this->updateData($normalizedData, $attribute, $this->serializer->normalize($attributeValue, $format, $childContext), $class, $format, $context, $attributeContext, $attributesMetadata, $groups);
         }
 
         $preserveEmptyObjects = $context[self::PRESERVE_EMPTY_OBJECTS] ?? $this->defaultContext[self::PRESERVE_EMPTY_OBJECTS] ?? false;
@@ -246,6 +267,56 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         }
 
         return $normalizedData;
+    }
+
+    /**
+     * Computes the normalization context merged with current one. Metadata always wins over global context, as more specific.
+     *
+     * @internal
+     */
+    protected function getAttributeNormalizationContext(object $object, string $attribute, array $context): array
+    {
+        if (null === $metadata = $this->getAttributeMetadata($object, $attribute)) {
+            return $context;
+        }
+
+        if (!$metadataContext = $metadata->getNormalizationContextForGroups($this->getGroups($context))) {
+            return $context;
+        }
+
+        // the attributes cached for the children depend on the options that the metadata changes
+        if ($context['cache_key'] ?? false) {
+            $context['cache_key'] = false === ($metadataKey = $this->getCacheKey(null, $metadataContext)) ? false : $context['cache_key'].'-'.$metadataKey;
+        }
+
+        return array_merge($context, $metadataContext);
+    }
+
+    /**
+     * Returns the attribute that the metadata or the callbacks declare for the key.
+     *
+     * Setters and adders are also reached through other spellings of their attribute, like a different case.
+     */
+    private function getAttributeForMetadata(string $class, string $attribute, array $context): string
+    {
+        $declaredAttributes = array_merge(
+            $this->classMetadataFactory ? array_keys($this->classMetadataFactory->getMetadataFor($class)->getAttributesMetadata()) : [],
+            array_keys($context[self::CALLBACKS] ?? []),
+            array_keys($this->defaultContext[self::CALLBACKS] ?? [])
+        );
+
+        if (\in_array($attribute, $declaredAttributes, true)) {
+            return $attribute;
+        }
+
+        $foldedAttribute = strtolower(str_replace(['_', ' '], '', $attribute));
+        foreach ($declaredAttributes as $declaredAttribute) {
+            if ($foldedAttribute === strtolower(str_replace(['_', ' '], '', $declaredAttribute))) {
+                return (string) $declaredAttribute;
+            }
+        }
+
+        return $attribute;
     }
 
     protected function instantiateObject(array &$data, string $class, array &$context, \ReflectionClass $reflectionClass, array|bool $allowedAttributes, ?string $format = null): object
@@ -286,11 +357,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             return $allowedAttributes;
         }
 
-        $attributes = $this->extractAttributes($object, $format, $context);
-
-        if ($mapping = $this->classDiscriminatorResolver?->getMappingForMappedObject($object)) {
-            array_unshift($attributes, $mapping->getTypeProperty());
-        }
+        $attributes = array_merge(array_keys($this->getDiscriminatorTypes($object)), $this->extractAttributes($object, $format, $context));
 
         if ($context['cache_key'] && \stdClass::class !== $class) {
             $this->attributesCache[$key] = $attributes;
@@ -312,6 +379,11 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      * @throws UninitializedPropertyException When the attribute exists but is not initialized on the object
      */
     abstract protected function getAttributeValue(object $object, string $attribute, ?string $format = null, array $context = []): mixed;
+
+    public function reset(): void
+    {
+        $this->attributesCache = [];
+    }
 
     public function supportsDenormalization(mixed $data, string $type, ?string $format = null, array $context = []): bool
     {
@@ -336,6 +408,9 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             return null;
         }
 
+        // the key and value types describe the collection holding this object, not its attributes
+        unset($context['key_type'], $context['value_type']);
+
         if (XmlEncoder::FORMAT === $format && !\is_array($data)) {
             $data = ['#' => $data];
         } elseif (isset($context['_union_member']) && !\is_array($data) && !\is_object($data)) {
@@ -349,11 +424,25 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $normalizedData = $this->prepareForDenormalization($data);
         $extraAttributes = [];
 
+        if (isset($context['_union_work'])) {
+            ++$context['_union_work'][0];
+            $context['_union_work'][1] += 1 + \count($normalizedData);
+        }
+
         $mappedClass = $this->getMappedClass($normalizedData, $type, $format, $context);
 
-        $nestedAttributes = $this->getNestedAttributes($mappedClass);
+        // the parent normalizer passes the generic type of this object so that its template types can be resolved
+        $templateTypes = $this->getTemplateTypes($mappedClass, $context['generic_type'] ?? null);
+        unset($context['generic_type']);
+        if ($templateTypes) {
+            $context['template_types'] = $templateTypes;
+        } else {
+            unset($context['template_types']);
+        }
+
+        $nestedAttributes = $this->getNestedAttributes($mappedClass, $context);
         $nestedData = $originalNestedData = [];
-        $propertyAccessor = PropertyAccess::createPropertyAccessorBuilder()->enableExceptionOnInvalidIndex()->getPropertyAccessor();
+        $propertyAccessor = $nestedAttributes ? $this->nestedAttributesReader ??= PropertyAccess::createPropertyAccessorBuilder()->enableExceptionOnInvalidIndex()->getPropertyAccessor() : null;
         foreach ($nestedAttributes as $property => $serializedPath) {
             try {
                 $value = $propertyAccessor->getValue($normalizedData, $serializedPath);
@@ -378,11 +467,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $excludedTypeProperties = [];
 
         if (false !== $allowedAttributes && null !== $this->classDiscriminatorResolver) {
-            $typeProperties = [];
-
-            if (null !== $mapping = $this->classDiscriminatorResolver->getMappingForMappedObject($mappedClass)) {
-                $typeProperties[] = $mapping->getTypeProperty();
-            }
+            $typeProperties = array_keys($this->getDiscriminatorTypes($mappedClass));
 
             foreach ([$mappedClass => $mappedClass] + class_parents($mappedClass) + class_implements($mappedClass) as $declaringClass) {
                 if (is_a($declaringClass, $type, true) && null !== $mapping = $this->classDiscriminatorResolver->getMappingForClass($declaringClass)) {
@@ -390,13 +475,25 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 }
             }
 
-            // A type property is read to pick the class, but it's written only when the metadata of the class allows it
+            // A type property is read to pick the class, but it's written only when the metadata of the class and the context allow it
             $groups = $this->getGroups($context);
+            $ignoredGroups = $this->getIgnoredGroups($context);
+            // as in getAllowedAttributes(), ungrouped attributes belong to the synthesized groups
+            $defaultGroups = ($context[self::ENABLE_DEFAULT_GROUPS] ?? $this->defaultContext[self::ENABLE_DEFAULT_GROUPS] ?? false) ? ['Default', (false !== $nsSep = strrpos($mappedClass, '\\')) ? substr($mappedClass, $nsSep + 1) : $mappedClass] : [];
+
+            if ($defaultGroups && array_intersect($groups, $defaultGroups)) {
+                $groups = array_merge($groups, $defaultGroups);
+            }
 
             foreach ($typeProperties as $typeProperty) {
                 $attributeMetadata = $this->getAttributeMetadata($mappedClass, $typeProperty);
+                $attributeGroups = $attributeMetadata?->getGroups() ?: $defaultGroups;
 
-                if ($attributeMetadata && ($attributeMetadata->isIgnored() || ($groups && $attributeMetadata->getGroups() && !array_intersect(array_merge($attributeMetadata->getGroups(), ['*']), $groups)))) {
+                if (!$this->isAllowedAttribute($mappedClass, $typeProperty, $format, $context) || ($attributeMetadata && (
+                    $attributeMetadata->isIgnored()
+                    || ($ignoredGroups && array_intersect($attributeGroups, $ignoredGroups))
+                    || ($groups && $attributeGroups && !array_intersect(array_merge($attributeGroups, ['*']), $groups))
+                ))) {
                     $excludedTypeProperties[$typeProperty] = true;
                 }
             }
@@ -405,10 +502,27 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         }
 
         $originalNormalizedData = $normalizedData;
+        unset($context['_denormalized_constructor_arguments']);
         $object = $this->instantiateObject($normalizedData, $mappedClass, $context, new \ReflectionClass($mappedClass), $allowedAttributes, $format);
+        unset($context['template_types']);
         $resolvedClass = ($this->objectClassResolver)($object);
+        $skipInvalidAttributes = $context[self::SKIP_INVALID_ATTRIBUTES] ?? $this->defaultContext[self::SKIP_INVALID_ATTRIBUTES] ?? false;
+
+        // the arguments of a constructor that failed are denormalized already
+        $denormalizedArguments = $context['_denormalized_constructor_arguments'] ?? [];
+        unset($context['_denormalized_constructor_arguments']);
 
         foreach ($normalizedData as $attribute => $value) {
+            if (isset($context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions'] ?? []) + \count($context['extra_attributes_exceptions'] ?? []) >= $context['_max_collected_denormalization_errors']) {
+                break;
+            }
+
+            $convertedKey = null;
+            $isDenormalized = \array_key_exists($attribute, $denormalizedArguments);
+            if ($isDenormalized) {
+                $value = $denormalizedArguments[$attribute];
+            }
+
             if ($this->nameConverter) {
                 $notConverted = $attribute;
                 $attribute = $this->nameConverter->denormalize($attribute, $resolvedClass, $format, $context);
@@ -432,10 +546,11 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                         // The key matching the serialized name is more specific, it wins over the one matching the property name
                         continue;
                     }
+
+                    // In 9.0, skip the key like any other unknown one: report it as extra when extra attributes are not allowed, ignore it otherwise
+                    $convertedKey = $normalizedAttribute;
                 }
             }
-
-            $attributeContext = $this->getAttributeDenormalizationContext($resolvedClass, $attribute, $context);
 
             if ((false !== $allowedAttributes && !\in_array($attribute, $allowedAttributes, true)) || !$this->isAllowedAttribute($resolvedClass, $attribute, $format, $context)) {
                 if (!($context[self::ALLOW_EXTRA_ATTRIBUTES] ?? $this->defaultContext[self::ALLOW_EXTRA_ATTRIBUTES]) && !isset($excludedTypeProperties[$attribute])) {
@@ -444,6 +559,15 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
                 continue;
             }
+
+            if (null !== $convertedKey) {
+                trigger_deprecation('symfony/serializer', '8.2', 'Denormalizing the "%s" property of class "%s" from its PHP name is deprecated and the key will be ignored in 9.0, use the "%s" key instead.', $attribute, $resolvedClass, $convertedKey);
+            }
+
+            $declaredAttribute = $this->getAttributeForMetadata($resolvedClass, $attribute, $context);
+            $attributeContext = $this->getAttributeDenormalizationContext($resolvedClass, $declaredAttribute, $context);
+            // errors report the key as it was sent
+            $attributeContext['deserialization_path'] = ($context['deserialization_path'] ?? false) ? $context['deserialization_path'].'.'.$attribute : $attribute;
 
             $type = $this->getType($resolvedClass, $attribute);
 
@@ -464,23 +588,37 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 }
             }
 
-            if (null !== $type) {
-                try {
-                    $value = $this->validateAndDenormalize($type, $resolvedClass, $attribute, $value, $format, $attributeContext);
-                } catch (NotNormalizableValueException $exception) {
-                    if (isset($context['not_normalizable_value_exceptions'])) {
-                        $context['not_normalizable_value_exceptions'][] = $exception;
-                        continue;
+            if (!$isDenormalized) {
+                if (null !== $type) {
+                    if ($templateTypes) {
+                        $type = $this->replaceTemplateTypes($type, $templateTypes);
                     }
-                    throw $exception;
-                }
-            }
 
-            $value = $this->applyCallbacks($value, $resolvedClass, $attribute, $format, $attributeContext);
+                    $type = $this->adaptTypeToWriteTarget($type, $resolvedClass, $attribute, $attributeContext);
+
+                    try {
+                        $value = $this->validateAndDenormalize($type, $resolvedClass, $attribute, $value, $format, $attributeContext);
+                    } catch (NotNormalizableValueException $exception) {
+                        if ($skipInvalidAttributes) {
+                            continue;
+                        }
+                        if (isset($context['not_normalizable_value_exceptions'])) {
+                            $context['not_normalizable_value_exceptions'][] = $exception;
+                            continue;
+                        }
+                        throw $exception;
+                    }
+                }
+
+                $value = $this->applyCallbacks($value, $resolvedClass, $declaredAttribute, $format, $attributeContext);
+            }
 
             try {
                 $this->setAttributeValue($object, $attribute, $value, $format, $attributeContext);
             } catch (NotNormalizableValueException $exception) {
+                if ($skipInvalidAttributes) {
+                    continue;
+                }
                 if (isset($context['not_normalizable_value_exceptions'])) {
                     $context['not_normalizable_value_exceptions'][] = $exception;
                     continue;
@@ -489,7 +627,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             }
         }
 
-        if ($extraAttributes) {
+        if ($extraAttributes && !(isset($context['extra_attributes_exceptions'], $context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions'] ?? []) + \count($context['extra_attributes_exceptions']) >= $context['_max_collected_denormalization_errors'])) {
             $extraAttributeException = new ExtraAttributesException(array_map(static fn (string $extraAttribute) => PropertyPath::append($context['deserialization_path'] ?? '', $extraAttribute), $extraAttributes));
             if (!isset($context['extra_attributes_exceptions'])) {
                 throw $extraAttributeException;
@@ -544,6 +682,15 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $enforceTypes = !($context[self::DISABLE_TYPE_ENFORCEMENT] ?? $this->defaultContext[self::DISABLE_TYPE_ENFORCEMENT] ?? false);
 
         $originalData = $data;
+        $isUnionType = \count($types) > ($type instanceof NullableType ? 2 : 1);
+        $work = $start = null;
+        $redo = 0;
+        if ($isUnionType) {
+            // These counters are shared with the nested values. They count the denormalized objects, their size,
+            // the size that other types of a union denormalized again, and the types that were skipped.
+            $work = &$context['_union_work'];
+            $start = $work = $work ?? [0, 0, 0, 0];
+        }
         foreach ($types as $t) {
             // each type of a union gets the data as given, not as changed for the previous type
             $data = $originalData;
@@ -552,12 +699,19 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 return null;
             }
 
+            $attempt = $work;
+            // A type is skipped when a nested union skipped one, or when too many nested values were denormalized again
+            $skip = $redo && ($work[3] > $start[3] || $work[2] - $start[2] > max(self::MAX_UNION_REDO_RATIO, \count($types)) * ($work[1] - $start[1] - $work[2] + $start[2]));
+
             $collectionKeyType = $collectionValueType = null;
+            $isList = false;
             if ($t instanceof CollectionType) {
                 $collectionKeyType = $t->getCollectionKeyType();
                 $collectionValueType = $t->getCollectionValueType();
+                $isList = $t->isList();
             }
 
+            $genericType = self::findGenericType($t);
             while ($t instanceof WrappingTypeInterface) {
                 $t = $t->getWrappedType();
             }
@@ -580,6 +734,9 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 $expectedTypes[(string) $t] = true;
                 continue;
             }
+
+            // the class of a collection of known elements, e.g. "Collection" for "Collection<int, User>", is built from the elements once they are denormalized
+            $collectionClass = null !== $collectionValueType && $t instanceof ObjectType && !$collectionValueType->isIdentifiedBy(TypeIdentifier::MIXED) ? $t->getClassName() : null;
 
             // Fix a collection that contains the only one element
             // This is special to xml format only
@@ -664,6 +821,12 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                     }
                 }
 
+                if ($isList && \is_array($data) && !array_is_list($data)) {
+                    // In 9.0, throw a NotNormalizableValueException instead of triggering a deprecation:
+                    // throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('The type of the "%s" attribute for class "%s" must be a list ("%s" given).', $attribute, $currentClass, get_debug_type($data)), $data, [Type::list()], $context['deserialization_path'] ?? null);
+                    trigger_deprecation('symfony/serializer', '8.2', 'Denormalizing an array that is not a list into the "%s" property of class "%s" is deprecated.', $attribute, $currentClass);
+                }
+
                 if ($collectionValueBaseType = $collectionValueType) {
                     try {
                         while ($collectionValueBaseType instanceof WrappingTypeInterface) {
@@ -678,6 +841,47 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                         $class = $collectionValueBaseType->getClassName().'[]';
                         $context['key_type'] = $collectionKeyType;
                         $context['value_type'] = $collectionValueType;
+                        $genericType = self::findGenericType($collectionValueType);
+                    } elseif ($collectionValueBaseType instanceof UnionType) {
+                        if (!\is_array($data)) {
+                            throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('The type of the "%s" attribute for class "%s" must be one of "array" ("%s" given).', $attribute, $currentClass, get_debug_type($data)), $data, [Type::array()], $context['deserialization_path'] ?? null);
+                        }
+
+                        if ($skip) {
+                            ++$work[3];
+                            $expectedTypes[$typeIdentifier->value] = true;
+
+                            continue;
+                        }
+
+                        $keyTypeIdentifiers = array_map('strval', $collectionKeyType instanceof UnionType ? $collectionKeyType->getTypes() : [$collectionKeyType]);
+
+                        $result = [];
+
+                        foreach ($data as $key => $value) {
+                            $childContext = $this->createChildContext($context, $attribute, $format);
+                            $childContext['deserialization_path'] = ($context['deserialization_path'] ?? false) ? \sprintf('%s[%s]', $context['deserialization_path'], $key) : "[$key]";
+
+                            if (!$collectionKeyType->accepts($key)) {
+                                throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('The type of the key "%s" must be "%s" ("%s" given).', $key, implode('", "', $keyTypeIdentifiers), get_debug_type($key)), $key, $keyTypeIdentifiers, $childContext['deserialization_path'], true);
+                            }
+
+                            // the wrapped type is passed on so that a nullable element type keeps accepting null
+                            $result[$key] = $this->validateAndDenormalize(
+                                $collectionValueType,
+                                $currentClass,
+                                $attribute,
+                                $value,
+                                $format,
+                                $childContext
+                            );
+                        }
+
+                        if ($redo) {
+                            $work[2] += min($redo, $work[1] - $attempt[1] - $work[2] + $attempt[2]);
+                        }
+
+                        return $this->buildCollection($collectionClass, $result, $attribute, $format, $context, $collectionKeyType, $collectionValueType);
                     } elseif (\is_array($data) && self::hasScalarElements($collectionValueBaseType, $collectionValueType)) {
                         // elements of a scalar collection are converted and enforced with the very same rules as any other value
                         $result = [];
@@ -688,6 +892,11 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                         $collectElementErrors = isset($context['not_normalizable_value_exceptions']) && 1 === \count(array_filter($types, static fn (Type $t) => !$t->isIdentifiedBy(TypeIdentifier::NULL)));
 
                         foreach ($data as $key => $value) {
+                            if ($collectElementErrors && isset($context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions']) + \count($context['extra_attributes_exceptions'] ?? []) >= $context['_max_collected_denormalization_errors']) {
+                                // the errors collected so far are reported without denormalizing the remaining items
+                                break;
+                            }
+
                             // values that already have the expected type are the common case, keep them as is
                             if (null === $value ? $valueIsNullable : match ($valueTypeIdentifier) {
                                 TypeIdentifier::BOOL => \is_bool($value),
@@ -717,7 +926,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                             }
                         }
 
-                        return $result;
+                        return $this->buildCollection($collectionClass, $result, $attribute, $format, $context, $collectionKeyType, $collectionValueType);
                     } elseif ($collectionValueBaseType instanceof BuiltinType && TypeIdentifier::ARRAY === $collectionValueBaseType->getTypeIdentifier()) {
                         // get inner type for any nested array
                         $innerType = $collectionValueType;
@@ -735,6 +944,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                             }
                         }
 
+                        $innerGenericType = self::findGenericType($innerType);
                         while ($innerType instanceof WrappingTypeInterface) {
                             $innerType = $innerType->getWrappedType();
                         }
@@ -745,6 +955,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                             $class = $innerType->getClassName().$dimensions;
                             $context['key_type'] = $collectionKeyType;
                             $context['value_type'] = $collectionValueType;
+                            $genericType = $innerGenericType;
                         } else {
                             // default fallback (keep it as array)
                             if ($t instanceof ObjectType) {
@@ -784,12 +995,23 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                     }
 
                     $childContext = $this->createChildContext($context, $attribute, $format);
+                    if ($genericType) {
+                        $childContext['generic_type'] = $genericType;
+                    }
                     if ($type instanceof UnionType && !\is_array($data) && !\is_object($data)) {
                         // object normalizers leave a scalar to the other types of the union instead of building an empty object from it
                         $childContext['_union_member'] = true;
                     }
-                    if ($this->serializer->supportsDenormalization($data, $class, $format, $childContext)) {
-                        return $this->serializer->denormalize($data, $class, $format, $childContext);
+                    if ($skip) {
+                        ++$work[3];
+                    } elseif ($this->serializer->supportsDenormalization($data, $class, $format, $childContext)) {
+                        $value = $this->serializer->denormalize($data, $class, $format, $childContext);
+
+                        if ($redo) {
+                            $work[2] += min($redo, $work[1] - $attempt[1] - $work[2] + $attempt[2]);
+                        }
+
+                        return $this->buildCollection($collectionClass, $value, $attribute, $format, $context, $collectionKeyType, $collectionValueType);
                     }
                 }
 
@@ -855,6 +1077,16 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
                 $missingConstructorArgumentsException ??= $e;
             }
+
+            if ($isUnionType && $attempt !== $work) {
+                $size = $work[1] - $attempt[1] - $work[2] + $attempt[2];
+                $work[2] += min($redo, $size);
+
+                if (1 < $work[0] - $attempt[0]) {
+                    // This type failed after it denormalized nested objects, so the next types denormalize these objects again
+                    $redo = max($redo, $size);
+                }
+            }
         }
 
         if ('' === $data && (XmlEncoder::FORMAT === $format || CsvEncoder::FORMAT === $format) && $type->isNullable()) {
@@ -893,12 +1125,18 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             return parent::denormalizeParameter($class, $parameter, $parameterName, $parameterData, $context, $format);
         }
 
+        if ($templateTypes = $context['template_types'] ?? []) {
+            $type = $this->replaceTemplateTypes($type, $templateTypes);
+        }
+
         $parameterType = $parameter->getType();
         static $parameterTypeResolver;
-        static $parameterTypeContextFactory;
+        static $resolvedParameterTypes = [];
 
-        if (null !== $parameterType && $parameterTypeResolver ??= class_exists(ReflectionTypeResolver::class) ? new ReflectionTypeResolver() : false) {
-            $resolvedParameterType = $parameterTypeResolver->resolve($parameterType, ($parameterTypeContextFactory ??= new TypeContextFactory())->createFromClassName($class->name, $parameter->getDeclaringClass()?->name));
+        if (null !== $parameterType) {
+            $declaringClassName = $parameter->getDeclaringClass()->name ?? $class->name;
+            // resolving "self" and "parent" needs only the class names, not the use statements that TypeContextFactory reads from the class file
+            $resolvedParameterType = $resolvedParameterTypes[$declaringClassName.'::'.$parameter->getDeclaringFunction()->name][$parameter->name] ??= ($parameterTypeResolver ??= new ReflectionTypeResolver())->resolve($parameterType, new TypeContext($declaringClassName, $declaringClassName));
             if ($resolvedParameterType->isSatisfiedBy(static fn (Type $t) => match (true) {
                 $t instanceof BuiltinType && \in_array($t->getTypeIdentifier(), [TypeIdentifier::ARRAY, TypeIdentifier::ITERABLE], true) => !$type->isIdentifiedBy(TypeIdentifier::ARRAY) && !$type->isIdentifiedBy(TypeIdentifier::ITERABLE) && !$type->isSatisfiedBy(static fn (Type $c) => $c instanceof CollectionType),
                 $t instanceof BuiltinType && !\in_array($t->getTypeIdentifier(), [TypeIdentifier::NULL, TypeIdentifier::MIXED], true) => !$type->isIdentifiedBy($t->getTypeIdentifier()),
@@ -907,25 +1145,44 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             })) {
                 $type = $resolvedParameterType;
             }
-        } elseif ($parameterType instanceof \ReflectionNamedType) {
-            if ($parameterType->isBuiltin()) {
-                $typeIdentifier = TypeIdentifier::tryFrom($parameterType->getName());
+        }
 
-                if (null !== $typeIdentifier && TypeIdentifier::MIXED !== $typeIdentifier && !$type->isIdentifiedBy($typeIdentifier)) {
-                    $type = Type::builtin($typeIdentifier);
-                }
-            } elseif (!$type->isIdentifiedBy($parameterType->getName())) {
-                $type = Type::object($parameterType->getName());
-            }
-            if ($parameter->allowsNull()) {
-                $type = Type::nullable($type);
-            }
+        // The constructor builds the collection itself when its parameter accepts a plain array: denormalize the elements into an array instead of building the collection class.
+        if (self::acceptsArrayInType($parameter->getType())) {
+            $type = self::toArrayOfElements($type);
         }
 
         $parameterData = $this->validateAndDenormalize($type, $class->getName(), $parameterName, $parameterData, $format, $context);
         $parameterData = $this->applyCallbacks($parameterData, $class->getName(), $parameterName, $format, $context);
 
         return $this->applyFilterBool($parameter, $parameterData, $context);
+    }
+
+    /**
+     * Turns a collection class into a plain array of its elements when the attribute is written into a target that accepts an array, so that only targets rejecting arrays get the collection object.
+     */
+    private function adaptTypeToWriteTarget(Type $type, string $class, string $attribute, array $context): Type
+    {
+        $arrayType = self::toArrayOfElements($type);
+
+        // the type has no collection class to build, or the target rejects arrays: keep the collection class
+        if ($arrayType === $type || !$this->acceptsArrayForAttribute($class, $attribute, $context)) {
+            return $type;
+        }
+
+        return $arrayType;
+    }
+
+    /**
+     * Tells whether the attribute is written into a target that accepts a plain array, in which case the declared collection class is not built.
+     *
+     * A target that cannot be inspected accepts arrays, so that it keeps receiving what it received before collection classes were built.
+     *
+     * @internal
+     */
+    protected function acceptsArrayForAttribute(string $class, string $attribute, array $context): bool
+    {
+        return true;
     }
 
     /**
@@ -942,6 +1199,214 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         }
 
         return $collectionValueBaseType instanceof BuiltinType && \in_array($collectionValueBaseType->getTypeIdentifier(), [TypeIdentifier::BOOL, TypeIdentifier::FLOAT, TypeIdentifier::INT, TypeIdentifier::STRING], true);
+    }
+
+    /**
+     * Tells whether a collection class can be built from an array of elements.
+     */
+    private static function acceptsArrayInConstructor(string $class): bool
+    {
+        $constructor = (new \ReflectionClass($class))->getConstructor();
+
+        // without a constructor taking the elements, the collection cannot be built from the array
+        if (null === $constructor || 0 === $constructor->getNumberOfParameters()) {
+            return false;
+        }
+
+        if (!self::acceptsArrayInType($constructor->getParameters()[0]->getType())) {
+            return false;
+        }
+
+        foreach (\array_slice($constructor->getParameters(), 1) as $parameter) {
+            if (!$parameter->isOptional() && !$parameter->isVariadic()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns the type of a plain array of the elements when the type is a collection class of known elements that has array keys, keeping it nullable and union members.
+     */
+    private static function toArrayOfElements(Type $type): Type
+    {
+        // building a type is costly and the types of attributes are cached, so are the array types built from them
+        static $arrayTypes = new \WeakMap();
+
+        return ($arrayTypes[$type] ??= self::createArrayOfElements($type) ?? false) ?: $type;
+    }
+
+    private static function createArrayOfElements(Type $type): ?Type
+    {
+        if ($type instanceof NullableType) {
+            $arrayType = self::createArrayOfElements($type->getWrappedType());
+
+            return null !== $arrayType ? Type::nullable($arrayType) : null;
+        }
+
+        if ($type instanceof UnionType) {
+            // a member without a collection class, e.g. "User[]", is already an array of elements and is kept as is
+            $changed = false;
+            $arrayTypes = [];
+
+            foreach ($type->getTypes() as $memberType) {
+                if (null !== $arrayType = self::createArrayOfElements($memberType)) {
+                    $changed = true;
+                } else {
+                    $arrayType = $memberType;
+                }
+
+                $arrayTypes[(string) $arrayType] = $arrayType;
+            }
+
+            if (!$changed) {
+                return null;
+            }
+
+            return 1 === \count($arrayTypes) ? array_values($arrayTypes)[0] : Type::union(...array_values($arrayTypes));
+        }
+
+        if (!$type instanceof CollectionType || null === self::getCollectionContainerClass($type) || $type->getCollectionValueType()->isIdentifiedBy(TypeIdentifier::MIXED)) {
+            return null;
+        }
+
+        try {
+            return Type::array($type->getCollectionValueType(), $type->getCollectionKeyType(), $type->isList());
+        } catch (TypeInfoInvalidArgumentException) {
+            // object keys, as in SplObjectStorage or WeakMap, cannot be the keys of an array
+            return null;
+        }
+    }
+
+    /**
+     * Returns the class of the container of a collection type, when it is an object (e.g. "ArrayCollection" for "ArrayCollection<int, User>").
+     */
+    private static function getCollectionContainerClass(CollectionType $type): ?string
+    {
+        $containerType = $type->getWrappedType();
+
+        while ($containerType instanceof WrappingTypeInterface) {
+            $containerType = $containerType->getWrappedType();
+        }
+
+        return $containerType instanceof ObjectType ? $containerType->getClassName() : null;
+    }
+
+    /**
+     * Tells whether a parameter type accepts a plain array or iterable of elements.
+     *
+     * An untyped parameter accepts anything, including an array.
+     */
+    private static function acceptsArrayInType(?\ReflectionType $type): bool
+    {
+        if (null === $type) {
+            return true;
+        }
+
+        foreach ($type instanceof \ReflectionUnionType ? $type->getTypes() : [$type] as $t) {
+            if ($t instanceof \ReflectionNamedType && $t->isBuiltin() && \in_array($t->getName(), ['array', 'iterable', 'mixed'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Builds the declared collection class from its denormalized elements.
+     *
+     * A class whose constructor takes the elements is instantiated with them, an interface is delegated to the denormalizer that supports it, and the elements are returned as an array otherwise.
+     * Without a collection class, or when a delegate already built the collection, the value is returned as is.
+     */
+    private function buildCollection(?string $class, mixed $elements, string $attribute, ?string $format, array $context, ?Type $keyType, ?Type $valueType): mixed
+    {
+        if (null === $class || !\is_array($elements)) {
+            return $elements;
+        }
+
+        static $buildableFromArray = [];
+
+        if ($buildableFromArray[$class] ??= class_exists($class) && is_a($class, \Traversable::class, true) && (new \ReflectionClass($class))->isInstantiable() && self::acceptsArrayInConstructor($class)) {
+            return new $class($elements);
+        }
+
+        if (!interface_exists($class) || !$this->serializer instanceof DenormalizerInterface) {
+            return $elements;
+        }
+
+        $context = $this->createChildContext($context, $attribute, $format);
+        // the elements are new ones, as for an array: the collection being populated is left to the write target, which diffs it with adders and removers
+        unset($context[self::OBJECT_TO_POPULATE]);
+        $context['key_type'] = $keyType;
+        $context['value_type'] = $valueType;
+
+        return $this->serializer->supportsDenormalization($elements, $class, $format, $context) ? $this->serializer->denormalize($elements, $class, $format, $context) : $elements;
+    }
+
+    /**
+     * Returns the generic type that declares the variable types of the given type, if any.
+     *
+     * Collections are skipped: their variable types describe keys and values, not templates.
+     */
+    private static function findGenericType(Type $type): ?GenericType
+    {
+        while ($type instanceof WrappingTypeInterface) {
+            if ($type instanceof CollectionType) {
+                return null;
+            }
+
+            if ($type instanceof GenericType) {
+                return $type->getWrappedType() instanceof ObjectType ? $type : null;
+            }
+
+            $type = $type->getWrappedType();
+        }
+
+        return null;
+    }
+
+    /**
+     * Pairs the variable types of a generic type with the templates of the mapped class.
+     *
+     * The variable types are given for the templates of the generic class. A mapped child class can give them other names in its "@extends" and "@implements" tags.
+     *
+     * Templates that have no variable type are left as is, so that they fall back to their bound.
+     *
+     * @return array<string, Type>
+     */
+    private function getTemplateTypes(string $mappedClass, mixed $genericType): array
+    {
+        if (!$genericType instanceof GenericType
+            || !($variableTypes = $genericType->getVariableTypes())
+            || !($genericClass = $genericType->getWrappedType()) instanceof ObjectType
+            || !is_a($mappedClass, $genericClass->getClassName(), true)
+            || !class_exists(PhpDocParser::class)
+        ) {
+            return [];
+        }
+
+        $this->typeContextFactory ??= new TypeContextFactory(new StringTypeResolver());
+        $inheritedTemplateTypes = $this->typeContextFactory->createFromClassName($mappedClass, $genericClass->getClassName())->inheritedTemplateTypes;
+        $templateTypes = [];
+
+        foreach (array_keys($this->typeContextFactory->createFromClassName($genericClass->getClassName())->templates) as $i => $template) {
+            $mappedTemplate = $inheritedTemplateTypes[$template] ?? Type::template($template);
+
+            if (isset($variableTypes[$i]) && $mappedTemplate instanceof TemplateType) {
+                $templateTypes[$mappedTemplate->getName()] ??= $variableTypes[$i];
+            }
+        }
+
+        return $templateTypes;
+    }
+
+    /**
+     * @param array<string, Type> $templateTypes
+     */
+    private function replaceTemplateTypes(Type $type, array $templateTypes): Type
+    {
+        return $type->map(static fn (Type $t): Type => $t instanceof TemplateType ? ($templateTypes[$t->getName()] ?? $t) : $t);
     }
 
     private function getType(string $currentClass, string $attribute): ?Type
@@ -1031,29 +1496,39 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
     /**
      * Sets an attribute and apply the name converter if necessary.
      */
-    private function updateData(array $data, string $attribute, mixed $attributeValue, string $class, ?string $format, array $context, ?array $attributesMetadata, ?ClassMetadataInterface $classMetadata): array
+    private function updateData(array &$data, string $attribute, mixed $attributeValue, string $class, ?string $format, array $context, array $attributeContext, ?array $attributesMetadata, array $groups): void
     {
-        if (null === $attributeValue && ($context[self::SKIP_NULL_VALUES] ?? $this->defaultContext[self::SKIP_NULL_VALUES] ?? false)) {
-            return $data;
+        if (null === $attributeValue && ($attributeContext[self::SKIP_NULL_VALUES] ?? $this->defaultContext[self::SKIP_NULL_VALUES] ?? false)) {
+            return;
         }
 
-        if (null !== $classMetadata && null !== $serializedPath = ($attributesMetadata[$attribute] ?? null)?->getSerializedPath()) {
-            $propertyAccessor = PropertyAccess::createPropertyAccessor();
+        // resolve the serialized names and paths with the groups of the top-level context, not the
+        // ones a per-attribute #[Context] may override: when denormalizing, the name has to be
+        // resolved before the attribute is known, so only the top-level groups can apply there,
+        // and the name would not round trip otherwise
+        if (null !== $serializedPath = ($attributesMetadata[$attribute] ?? null)?->getSerializedPath($groups)) {
+            $propertyAccessor = $this->serializedPathWriter ??= PropertyAccess::createPropertyAccessor();
             if ($propertyAccessor->isReadable($data, $serializedPath) && null !== $propertyAccessor->getValue($data, $serializedPath)) {
                 throw new LogicException(\sprintf('The element you are trying to set is already populated: "%s".', (string) $serializedPath));
             }
             $propertyAccessor->setValue($data, $serializedPath, $attributeValue);
 
-            return $data;
+            return;
         }
 
         if ($this->nameConverter) {
-            $attribute = $this->nameConverter->normalize($attribute, $class, $format, $context);
+            $nameContext = $attributeContext;
+            if ($nameContext !== $context) {
+                if (\array_key_exists(self::GROUPS, $context)) {
+                    $nameContext[self::GROUPS] = $context[self::GROUPS];
+                } else {
+                    unset($nameContext[self::GROUPS]);
+                }
+            }
+            $attribute = $this->nameConverter->normalize($attribute, $class, $format, $nameContext);
         }
 
         $data[$attribute] = $attributeValue;
-
-        return $data;
     }
 
     /**
@@ -1063,9 +1538,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      */
     private function isMaxDepthReached(array $attributesMetadata, string $class, string $attribute, array &$context): bool
     {
-        if (!($context[self::ENABLE_MAX_DEPTH] ?? $this->defaultContext[self::ENABLE_MAX_DEPTH] ?? false)
-            || !isset($attributesMetadata[$attribute]) || null === $maxDepth = $attributesMetadata[$attribute]?->getMaxDepth()
-        ) {
+        if (!isset($attributesMetadata[$attribute]) || null === $maxDepth = $attributesMetadata[$attribute]?->getMaxDepth()) {
             return false;
         }
 
@@ -1121,10 +1594,8 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             return false;
         }
 
-        if (null !== $this->classDiscriminatorResolver) {
-            if (null !== $discriminatorMapping = $this->classDiscriminatorResolver->getMappingForMappedObject($classOrObject)) {
-                $allowedAttributes[] = $attributesAsString ? $discriminatorMapping->getTypeProperty() : new AttributeMetadata($discriminatorMapping->getTypeProperty());
-            }
+        foreach (array_keys($this->getDiscriminatorTypes($classOrObject)) as $typeProperty) {
+            $allowedAttributes[] = $attributesAsString ? $typeProperty : new AttributeMetadata($typeProperty);
         }
 
         return $allowedAttributes;
@@ -1176,7 +1647,9 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         unset($context[self::EXCLUDE_FROM_CACHE_KEY]);
         unset($context[self::OBJECT_TO_POPULATE]);
         unset($context['cache_key']); // avoid artificially different keys
+        unset($context['_union_work']); // changes while the types of a union are tried
         unset($context['not_normalizable_value_exceptions']); // grows with every collected error
+        unset($context['extra_attributes_exceptions']); // grows with every collected error
         unset($context['debug_trace_id']); // unique per call when the serializer is traced
         unset($context['deserialization_path']); // differs for each item of a collection
 
@@ -1194,7 +1667,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
     /**
      * Returns all attributes with a SerializedPath attribute and the respective path.
      */
-    private function getNestedAttributes(string $class): array
+    private function getNestedAttributes(string $class, array $context): array
     {
         if (!$this->classMetadataFactory?->hasMetadataFor($class)) {
             return [];
@@ -1204,7 +1677,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $serializedPaths = [];
         $classMetadata = $this->classMetadataFactory->getMetadataFor($class);
         foreach ($classMetadata->getAttributesMetadata() as $name => $metadata) {
-            if (!$serializedPath = $metadata->getSerializedPath()) {
+            if (!$serializedPath = $metadata->getSerializedPath($this->getGroups($context))) {
                 continue;
             }
             $pathIdentifier = implode(',', $serializedPath->getElements());
@@ -1251,6 +1724,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
         $typeKey = $this->nameConverter?->normalize($mapping->getTypeProperty(), $class, $format, $context) ?? $mapping->getTypeProperty();
 
+        // In 9.0, remove the fallback to the raw type property: denormalize() deprecates that key when the name converter renames it
         if (null === $type = $data[$typeKey] ?? $data[$mapping->getTypeProperty()] ?? $mapping->getDefaultType()) {
             throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('Type property "%s" not found for the abstract object "%s".', $mapping->getTypeProperty(), $class), null, ['string'], isset($context['deserialization_path']) ? $context['deserialization_path'].'.'.$mapping->getTypeProperty() : $mapping->getTypeProperty(), false);
         }
@@ -1264,5 +1738,38 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         }
 
         return $mappedClass;
+    }
+
+    /**
+     * Returns the types of the discriminator maps the class takes part in, indexed by type property, from the outermost map to the innermost one.
+     *
+     * @return array<string, string|null>
+     */
+    private function getDiscriminatorTypes(object|string $classOrObject): array
+    {
+        if (null === $mapping = $this->classDiscriminatorResolver?->getMappingForMappedObject($classOrObject)) {
+            return [];
+        }
+
+        $class = \is_object($classOrObject) ? $classOrObject::class : $classOrObject;
+
+        if (!isset($this->discriminatorTypesCache[$class])) {
+            $types = [];
+
+            // getMappingForMappedObject() returns the innermost map only, while nested maps read one type property per level
+            foreach (class_implements($class) + array_reverse(class_parents($class)) as $mappedClass) {
+                if (null !== ($outerMapping = $this->classDiscriminatorResolver->getMappingForClass($mappedClass)) && null !== $type = $outerMapping->getMappedObjectType($class)) {
+                    $types[$outerMapping->getTypeProperty()] = $type;
+                }
+            }
+
+            $this->discriminatorTypesCache[$class] = $types;
+        }
+
+        $types = $this->discriminatorTypesCache[$class];
+        unset($types[$mapping->getTypeProperty()]);
+        $types[$mapping->getTypeProperty()] = $this->classDiscriminatorResolver->getTypeForMappedObject($classOrObject);
+
+        return $types;
     }
 }

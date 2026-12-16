@@ -282,7 +282,8 @@ abstract class AbstractString implements \Stringable, \JsonSerializable
         }
 
         $suffix = preg_quote($suffix);
-        $regex = '{('.$suffix.')(?:'.$suffix.')++$}D';
+        // Trying each position that follows a suffix would cost a pass over the run of suffixes
+        $regex = '{(?<!'.$suffix.')('.$suffix.')(?:'.$suffix.')++$}D';
 
         return $this->replaceMatches($regex.($this->ignoreCase ? 'i' : ''), '$1');
     }
@@ -296,14 +297,35 @@ abstract class AbstractString implements \Stringable, \JsonSerializable
         }
 
         $str = clone $this;
-        $i = $prefixLen = $prefix->length();
+        $str->ignoreCase = $this->ignoreCase;
+        $prefixLen = $prefix->length();
+        $offset = 0;
 
-        while ($this->indexOf($prefix, $i) === $i) {
-            $str = $str->slice($prefixLen);
-            $i += $prefixLen;
+        // Two repetitions of the prefix and the char after them fit in this many bytes, whatever their case or normalization form.
+        // Checking each repetition on these bytes only saves a pass over the rest of the string per repetition.
+        $headLength = 8 * \strlen($prefix->string) + 4;
+
+        while (true) {
+            for ($end = $offset + $headLength, $i = 0; $i < 3 && 0x80 === (0xC0 & \ord($this->string[$end] ?? "\0")); --$end, ++$i) {
+                // Don't cut a UTF-8 char
+            }
+
+            $str->string = substr($this->string, $offset, $end - $offset);
+            $length = \strlen($str->slice(0, $prefixLen)->string);
+            $str->string = substr($str->string, $length);
+
+            // A repetition can be longer than planned when U+0345 matches an iota. Don't check the next one on a truncated head then.
+            if ('' === $str->string || (isset($this->string[$end]) && 2 * \strlen($str->string) < $headLength) || !$str->startsWith($prefix)) {
+                break;
+            }
+
+            $offset += $length;
         }
 
-        return $str;
+        $str->string = substr($this->string, $offset);
+
+        // Cloning resets ignoreCase and the normalization form, as in other methods
+        return clone $str;
     }
 
     /**
@@ -392,7 +414,10 @@ abstract class AbstractString implements \Stringable, \JsonSerializable
 
     abstract public function length(): int;
 
-    abstract public function lower(): static;
+    /**
+     * @param string|null $regexp A pattern matching the parts to convert, or null to convert the whole string
+     */
+    abstract public function lower(/* ?string $regexp = null */): static;
 
     /**
      * Matches the string using a regular expression.
@@ -506,7 +531,11 @@ abstract class AbstractString implements \Stringable, \JsonSerializable
         return false;
     }
 
-    abstract public function title(bool $allWords = false): static;
+    /**
+     * @param string|null $regexp A pattern matching the parts to convert, or null to convert the whole string;
+     *                            when set, every match is converted and $allWords is ignored
+     */
+    abstract public function title(bool $allWords = false /* , ?string $regexp = null */): static;
 
     public function toByteString(?string $toEncoding = null): ByteString
     {
@@ -656,7 +685,10 @@ abstract class AbstractString implements \Stringable, \JsonSerializable
         return $ellipsisLength ? $str->trimEnd()->append($ellipsis) : $str;
     }
 
-    abstract public function upper(): static;
+    /**
+     * @param string|null $regexp A pattern matching the parts to convert, or null to convert the whole string
+     */
+    abstract public function upper(/* ?string $regexp = null */): static;
 
     /**
      * Returns the printable length on a terminal.

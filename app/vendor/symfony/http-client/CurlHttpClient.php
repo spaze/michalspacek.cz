@@ -22,7 +22,7 @@ use Symfony\Component\HttpClient\Response\ResponseStream;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 use Symfony\Contracts\HttpClient\ResponseStreamInterface;
-use Symfony\Contracts\Service\ResetInterface;
+use Symfony\Contracts\Service\ShutdownInterface;
 
 /**
  * A performant implementation of the HttpClientInterface contracts based on the curl extension.
@@ -32,7 +32,7 @@ use Symfony\Contracts\Service\ResetInterface;
  *
  * @author Nicolas Grekas <p@tchwork.com>
  */
-final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface, ResetInterface
+final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface, ShutdownInterface
 {
     use HttpClientTrait;
 
@@ -142,7 +142,7 @@ final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface,
             // CURL_HTTP_VERSION_3 falls back to older versions since curl 7.88, which added CURL_HTTP_VERSION_3ONLY
             $curlopts[\CURLOPT_HTTP_VERSION] = \CURL_HTTP_VERSION_3;
         } elseif (\defined('CURL_VERSION_HTTP2') && (\CURL_VERSION_HTTP2 & CurlClientState::$curlVersion['features']) && ('https:' === $scheme || 2.0 === (float) $options['http_version'])) {
-            $curlopts[\CURLOPT_HTTP_VERSION] = \CURL_HTTP_VERSION_2_0;
+            $curlopts[\CURLOPT_HTTP_VERSION] = 2.0 === (float) $options['http_version'] ? \CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE : \CURL_HTTP_VERSION_2_0;
         }
 
         $ntlmOriginKey = null;
@@ -197,6 +197,10 @@ final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface,
             }
 
             foreach ($options['resolve'] as $resolveHost => $ip) {
+                if (null !== $ip && str_starts_with((string) $resolveHost, '-')) {
+                    throw new InvalidArgumentException(\sprintf('Cannot resolve host "%s": curl would read it as the removal of an entry.', $resolveHost));
+                }
+
                 $resolve[] = null === $ip ? "-$resolveHost:$port" : "$resolveHost:$port:$ip";
                 $this->multi->dnsCache->hostnames[$resolveHost] = $ip;
                 $this->multi->dnsCache->removals["-$resolveHost:$port"] = "-$resolveHost:$port";
@@ -332,9 +336,12 @@ final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface,
         }
 
         if (!$pushedResponse) {
+            // The share handle must be created before the handles that use it: PHP destroys newest first what is left
+            // at the end of the request, and libcurl cannot free a share that a handle still uses.
+            $share = ($options['extra']['use_persistent_connections'] ?? false) ? $this->multi->persistentShare : $this->multi->share;
             $ch = curl_init();
             $this->logger?->info(\sprintf('Request: "%s %s"', $method, $url));
-            $curlopts += [\CURLOPT_SHARE => ($options['extra']['use_persistent_connections'] ?? false) ? $this->multi->persistentShare : $this->multi->share];
+            $curlopts += [\CURLOPT_SHARE => $share];
         }
 
         foreach ($curlopts as $opt => $value) {
@@ -372,9 +379,9 @@ final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface,
         return new ResponseStream(CurlResponse::stream($responses, $timeout));
     }
 
-    public function reset(): void
+    public function reset(bool $shutdown = false): void
     {
-        $this->multi->reset();
+        $this->multi->reset($shutdown);
     }
 
     /**
@@ -386,7 +393,7 @@ final class CurlHttpClient implements HttpClientInterface, LoggerAwareInterface,
             return false;
         }
 
-        foreach (['proxy', 'no_proxy', 'bindto', 'local_cert', 'local_pk'] as $k) {
+        foreach (['proxy', 'no_proxy', 'bindto', 'local_cert', 'local_pk', 'verify_peer', 'verify_host', 'cafile', 'capath', 'ciphers', 'peer_fingerprint', 'crypto_method', 'extra'] as $k) {
             if ($options[$k] !== $pushedResponse->parentOptions[$k]) {
                 return false;
             }

@@ -7,10 +7,10 @@
 
 namespace Latte\Sandbox\Nodes;
 
+use Latte\Compiler\{NodeHelpers, PrintContext, Tag};
 use Latte\Compiler\Nodes\Php\Expression\ArrayNode;
 use Latte\Compiler\Nodes\Php\ExpressionNode;
 use Latte\Compiler\Nodes\StatementNode;
-use Latte\Compiler\{PrintContext, Tag};
 
 
 /**
@@ -30,7 +30,8 @@ class SandboxNode extends StatementNode
 		$node = new static;
 		$node->file = $tag->parser->parseUnquotedStringOrExpression();
 		$tag->parser->stream->tryConsume(',');
-		$node->args = $tag->parser->parseCallArguments();
+		$node->args = $tag->parser->parseArguments();
+		NodeHelpers::checkArgumentOrder($node->args);
 		return $node;
 	}
 
@@ -41,7 +42,7 @@ class SandboxNode extends StatementNode
 			<<<'XX'
 				ob_start(fn() => '');
 				try {
-					$this->createTemplate(%raw, %node, 'sandbox')->renderToContentType(%dump) %line;
+					$this->createTemplate(%raw, %raw, 'sandbox')->renderToContentType(%dump) %line;
 				} catch (\Throwable $ʟ_e) {
 					if (isset($this->global->coreExceptionHandler)) {
 						ob_clean();
@@ -56,7 +57,7 @@ class SandboxNode extends StatementNode
 
 				XX,
 			$context->ensureString($this->file, 'Template name'),
-			$this->args,
+			$context->ensureArguments($this->args),
 			$context->getEscaper()->export(),
 			$this->position,
 		);

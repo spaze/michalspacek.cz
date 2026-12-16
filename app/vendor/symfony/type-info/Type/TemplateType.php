@@ -21,6 +21,8 @@ use Symfony\Component\TypeInfo\Type;
  *
  * @template T of Type
  *
+ * @extends Type<mixed>
+ *
  * @implements WrappingTypeInterface<T>
  */
 final class TemplateType extends Type implements WrappingTypeInterface
@@ -58,6 +60,21 @@ final class TemplateType extends Type implements WrappingTypeInterface
     public function wrappedTypeIsSatisfiedBy(callable $specification): bool
     {
         return $this->getWrappedType()->isSatisfiedBy($specification);
+    }
+
+    public function accepts(mixed $value): bool
+    {
+        return $this->bound->accepts($value);
+    }
+
+    /**
+     * @param-immediately-invoked-callable $mapper
+     */
+    public function map(callable $mapper): Type
+    {
+        $bound = $this->bound->map($mapper);
+
+        return $mapper($bound === $this->bound ? $this : new self($this->name, $bound));
     }
 
     public function __toString(): string

@@ -14,7 +14,6 @@ use function is_array, is_string;
 
 /**
  * Represents an email message with support for HTML body, attachments, and embedded files.
- *
  * @property-deprecated   string $subject
  * @property-deprecated   string $htmlBody
  */
@@ -26,13 +25,13 @@ class Message extends MimePart
 		Normal = 3,
 		Low = 5;
 
-	#[\Deprecated('use Message::High')]
+	#[\Deprecated('use Message::High', since: '4.0')]
 	public const HIGH = self::High;
 
-	#[\Deprecated('use Message::Normal')]
+	#[\Deprecated('use Message::Normal', since: '4.0')]
 	public const NORMAL = self::Normal;
 
-	#[\Deprecated('use Message::Low')]
+	#[\Deprecated('use Message::Low', since: '4.0')]
 	public const LOW = self::Low;
 
 	/** @var array<string, string> */

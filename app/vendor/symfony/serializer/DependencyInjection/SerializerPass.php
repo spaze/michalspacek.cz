@@ -191,7 +191,10 @@ class SerializerPass implements CompilerPassInterface
                 'children' => array_map('strval', $children),
             ];
 
-            $container->registerChild($serializerId, 'serializer')->setArgument('$defaultContext', $config['default_context']);
+            $container->registerChild($serializerId, 'serializer')
+                ->setArgument('$defaultContext', $config['default_context'])
+                ->setArgument('$sharedCacheKey', null)
+                ->addTag('kernel.reset', ['method' => 'shutdown', 'on_invalid' => 'ignore', 'on_shutdown' => 'only']);
             $container->registerAliasForArgument($serializerId, SerializerInterface::class, $serializerName.'.serializer', $serializerName);
             $container->registerAliasForArgument($serializerId, NormalizerInterface::class, $serializerName.'.normalizer', $serializerName);
             $container->registerAliasForArgument($serializerId, DenormalizerInterface::class, $serializerName.'.denormalizer', $serializerName);
@@ -252,6 +255,10 @@ class SerializerPass implements CompilerPassInterface
         $children[$id] = new Reference($childId);
 
         $definition = $container->registerChild($childId, $id);
+
+        foreach ($container->getDefinition($id)->getTag('kernel.reset') as $attributes) {
+            $definition->addTag('kernel.reset', $attributes);
+        }
 
         foreach ($this->resolveArguments($container, $id) as $index => $argument) {
             if (!$argument instanceof Reference) {

@@ -17,6 +17,8 @@ use Symfony\Component\TypeInfo\Type\WrappingTypeInterface;
 /**
  * @author Mathias Arlaud <mathias.arlaud@gmail.com>
  * @author Baptiste Leduc <baptiste.leduc@gmail.com>
+ *
+ * @template-covariant T
  */
 abstract class Type implements \Stringable
 {
@@ -67,6 +69,8 @@ abstract class Type implements \Stringable
 
     /**
      * Tells if the type (or one of its wrapped/composed parts) accepts the given $value.
+     *
+     * @psalm-assert-if-true =T $value
      */
     public function accepts(mixed $value): bool
     {
@@ -83,6 +87,28 @@ abstract class Type implements \Stringable
         };
 
         return $this->isSatisfiedBy($specification);
+    }
+
+    /**
+     * Tells where and why the $value is not accepted by the type.
+     *
+     * @return list<TypeMismatch>
+     */
+    public function getMismatches(mixed $value): array
+    {
+        return $this->accepts($value) ? [] : [new TypeMismatch('', $this, get_debug_type($value))];
+    }
+
+    /**
+     * Maps the type (and its wrapped/composed parts) bottom-up with a $mapper.
+     *
+     * @param-immediately-invoked-callable $mapper
+     *
+     * @param callable(self): self $mapper
+     */
+    public function map(callable $mapper): self
+    {
+        return $mapper($this);
     }
 
     /**

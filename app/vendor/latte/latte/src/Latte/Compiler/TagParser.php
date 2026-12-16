@@ -67,25 +67,6 @@ final class TagParser
 
 
 	/**
-	 * Parses optional list of arguments passed to parameters, where no positional argument may follow a named one.
-	 */
-	public function parseCallArguments(): Expression\ArrayNode
-	{
-		$args = $this->parseArguments();
-		$named = false;
-		foreach ($args->items as $item) {
-			if ($item->key) {
-				$named = true;
-			} elseif ($named && !$item->unpack) {
-				trigger_error("Positional argument after a named argument is deprecated ($item->position)", E_USER_DEPRECATED);
-				break;
-			}
-		}
-		return $args;
-	}
-
-
-	/**
 	 * Parses optional list of filters.
 	 */
 	public function parseModifier(): Node\ModifierNode
@@ -189,7 +170,8 @@ final class TagParser
 		} elseif ($strict) {
 			$this->stream->consume(',');
 		} elseif (!$this->stream->tryConsume(',')) {
-			trigger_error("Missing comma before tag arguments {$this->stream->peek()->position}.", E_USER_DEPRECATED);
+			$position = Latte\Helpers::guessTemplatePosition($this->stream->peek()->position);
+			trigger_error("Missing comma before tag arguments $position.", E_USER_DEPRECATED);
 		}
 	}
 
@@ -383,8 +365,9 @@ final class TagParser
 	private function warnUnqualifiedConstant(NameNode $name): NameNode
 	{
 		if ($name->kind === NameNode::KindNormal && !str_contains($name->name, '\\') && !str_starts_with($name->name, '__')) {
+			$position = Latte\Helpers::guessTemplatePosition($name->position);
 			trigger_error(
-				"Using unqualified constant '$name->name' is deprecated. Use '\\$name->name' with a leading backslash $name->position",
+				"Using unqualified constant '$name->name' is deprecated. Use '\\$name->name' with a leading backslash $position",
 				E_USER_DEPRECATED,
 			);
 		}

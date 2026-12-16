@@ -14,6 +14,7 @@ namespace Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Exception\InvalidArgumentException;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\TypeIdentifier;
+use Symfony\Component\TypeInfo\TypeMismatch;
 
 /**
  * Represents the exact shape of an array.
@@ -119,6 +120,59 @@ final class ArrayShapeType extends CollectionType
         }
 
         return true;
+    }
+
+    public function getMismatches(mixed $value): array
+    {
+        if (!\is_array($value) || ($this->isList() && !array_is_list($value))) {
+            return [new TypeMismatch('', $this, get_debug_type($value))];
+        }
+
+        $mismatches = [];
+
+        foreach ($this->shape as $key => $shapeValue) {
+            if (\array_key_exists($key, $value)) {
+                foreach ($shapeValue['type']->getMismatches($value[$key]) as $mismatch) {
+                    $mismatches[] = $mismatch->withParentPath("[$key]");
+                }
+            } elseif (!($shapeValue['optional'] ?? false)) {
+                $mismatches[] = new TypeMismatch("[$key]", $shapeValue['type'], null);
+            }
+        }
+
+        foreach ($value as $key => $itemValue) {
+            if (isset($this->shape[$key])) {
+                continue;
+            }
+
+            if ($this->isSealed() || !$this->extraKeyType->accepts($key)) {
+                $mismatches[] = new TypeMismatch("[$key]", Type::never(), get_debug_type($itemValue));
+
+                continue;
+            }
+
+            foreach ($this->extraValueType->getMismatches($itemValue) as $mismatch) {
+                $mismatches[] = $mismatch->withParentPath("[$key]");
+            }
+        }
+
+        return $mismatches;
+    }
+
+    /**
+     * @param-immediately-invoked-callable $mapper
+     */
+    public function map(callable $mapper): Type
+    {
+        $shape = array_map(static fn (array $item): array => array_replace($item, ['type' => $item['type']->map($mapper)]), $this->shape);
+        $extraKeyType = $this->extraKeyType?->map($mapper);
+        $extraValueType = $this->extraValueType?->map($mapper);
+
+        if ($shape === $this->shape && $extraKeyType === $this->extraKeyType && $extraValueType === $this->extraValueType) {
+            return $mapper($this);
+        }
+
+        return $mapper(new self($shape, $extraKeyType, $extraValueType, $this->isList()));
     }
 
     public function __toString(): string
