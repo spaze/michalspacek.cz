@@ -2,17 +2,17 @@
     "packages": [
         {
             "name": "bref/bref",
-            "version": "3.0.17",
-            "version_normalized": "3.0.17.0",
+            "version": "3.0.18",
+            "version_normalized": "3.0.18.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/brefphp/bref.git",
-                "reference": "01f224a3e2abed75a14a1d80563400631f89e3aa"
+                "reference": "6b19b19215a0e66e8ca27e872f14545020fb9017"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/brefphp/bref/zipball/01f224a3e2abed75a14a1d80563400631f89e3aa",
-                "reference": "01f224a3e2abed75a14a1d80563400631f89e3aa",
+                "url": "https://api.github.com/repos/brefphp/bref/zipball/6b19b19215a0e66e8ca27e872f14545020fb9017",
+                "reference": "6b19b19215a0e66e8ca27e872f14545020fb9017",
                 "shasum": ""
             },
             "require": {
@@ -40,8 +40,8 @@
                 "symfony/console": "^5.4|^6.4|^7.0|^8.0",
                 "symfony/yaml": "^5.4|^6.4|^7.0|^8.0"
             },
-            "time": "2026-11-19T14:53:34+00:00",
-            "published-time": "2026-11-19T14:56:00+00:00",
+            "time": "2026-12-17T14:46:26+00:00",
+            "published-time": "2026-12-17T14:49:30+00:00",
             "bin": [
                 "src/bref-local"
             ],
@@ -67,7 +67,7 @@
             ],
             "support": {
                 "issues": "https://github.com/brefphp/bref/issues",
-                "source": "https://github.com/brefphp/bref/tree/3.0.17"
+                "source": "https://github.com/brefphp/bref/tree/3.0.18"
             },
             "funding": [
                 {
@@ -518,17 +518,17 @@
         },
         {
             "name": "riverline/multipart-parser",
-            "version": "2.3.0",
-            "version_normalized": "2.3.0.0",
+            "version": "2.4.0",
+            "version_normalized": "2.4.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Riverline/multipart-parser.git",
-                "reference": "abec534bc0b17e5a5462f0705e2e331458405595"
+                "reference": "d8f75cf068697884a1781cf8b60e68136e16cce5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Riverline/multipart-parser/zipball/abec534bc0b17e5a5462f0705e2e331458405595",
-                "reference": "abec534bc0b17e5a5462f0705e2e331458405595",
+                "url": "https://api.github.com/repos/Riverline/multipart-parser/zipball/d8f75cf068697884a1781cf8b60e68136e16cce5",
+                "reference": "d8f75cf068697884a1781cf8b60e68136e16cce5",
                 "shasum": ""
             },
             "require": {
@@ -541,8 +541,8 @@
                 "psr/http-message": "*",
                 "symfony/psr-http-message-bridge": "*"
             },
-            "time": "2026-11-05T15:12:49+00:00",
-            "published-time": "2026-11-05T15:16:23+00:00",
+            "time": "2026-12-18T09:53:17+00:00",
+            "published-time": "2026-12-18T09:53:43+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -572,7 +572,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Riverline/multipart-parser/issues",
-                "source": "https://github.com/Riverline/multipart-parser/tree/2.3.0"
+                "source": "https://github.com/Riverline/multipart-parser/tree/2.4.0"
             },
             "install-path": "../riverline/multipart-parser"
         },

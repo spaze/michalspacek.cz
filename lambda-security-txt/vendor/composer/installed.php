@@ -3,7 +3,7 @@
         'name' => 'spaze/lambda-security-txt',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => '418bc6ec37a234d42aa332f456f3597e3d50c293',
+        'reference' => '5e432118ae78ec2e1cf1aa936e0b76a9c5360e20',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'bref/bref' => array(
-            'pretty_version' => '3.0.17',
-            'version' => '3.0.17.0',
-            'reference' => '01f224a3e2abed75a14a1d80563400631f89e3aa',
+            'pretty_version' => '3.0.18',
+            'version' => '3.0.18.0',
+            'reference' => '6b19b19215a0e66e8ca27e872f14545020fb9017',
             'type' => 'project',
             'install_path' => __DIR__ . '/../bref/bref',
             'aliases' => array(),
@@ -101,9 +101,9 @@
             'dev_requirement' => false,
         ),
         'riverline/multipart-parser' => array(
-            'pretty_version' => '2.3.0',
-            'version' => '2.3.0.0',
-            'reference' => 'abec534bc0b17e5a5462f0705e2e331458405595',
+            'pretty_version' => '2.4.0',
+            'version' => '2.4.0.0',
+            'reference' => 'd8f75cf068697884a1781cf8b60e68136e16cce5',
             'type' => 'library',
             'install_path' => __DIR__ . '/../riverline/multipart-parser',
             'aliases' => array(),
@@ -112,7 +112,7 @@
         'spaze/lambda-security-txt' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => '418bc6ec37a234d42aa332f456f3597e3d50c293',
+            'reference' => '5e432118ae78ec2e1cf1aa936e0b76a9c5360e20',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
