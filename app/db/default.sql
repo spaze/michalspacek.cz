@@ -233,6 +233,7 @@ CREATE TABLE `sessions` (
   `key_user` int unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `key_user` (`key_user`),
+  KEY `timestamp` (`timestamp`),
   CONSTRAINT `sessions_ibfk_1` FOREIGN KEY (`key_user`) REFERENCES `users` (`id_user`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
