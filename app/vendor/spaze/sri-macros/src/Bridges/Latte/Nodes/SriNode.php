@@ -4,17 +4,19 @@ declare(strict_types = 1);
 namespace Spaze\SubresourceIntegrity\Bridges\Latte\Nodes;
 
 use Generator;
+use Latte\CompileException;
 use Latte\Compiler\Nodes\StatementNode;
 use Latte\Compiler\Position;
 use Latte\Compiler\PrintContext;
 use Spaze\SubresourceIntegrity\HtmlElement;
+use Spaze\SubresourceIntegrity\Resource\StringResource;
 use Spaze\SubresourceIntegrity\SriConfig;
 
 abstract class SriNode extends StatementNode
 {
 
 	/**
-	 * @param array<int, string> $resources
+	 * @param list<string|StringResource> $resources
 	 * @param array<string, string|null> $attributes
 	 */
 	final public function __construct(
@@ -27,9 +29,14 @@ abstract class SriNode extends StatementNode
 
 	/**
 	 * @param array<string, string|null> $attributes
+	 * @throws CompileException
 	 */
 	protected function printTag(PrintContext $context, ?Position $position, array $attributes, ?HtmlElement $targetHtmlElement = null): string
 	{
+		$duplicates = array_intersect_key($attributes, $this->attributes);
+		if ($duplicates) {
+			throw new CompileException(sprintf("Attributes %s can't be set, the tag sets them itself", implode(', ', array_keys($duplicates))), $position);
+		}
 		$mask = <<<'XX'
 			echo '<' . %escape(%dump) %line;
 			$ʟ__sriTagAttrs = %dump;

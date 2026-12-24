@@ -12,7 +12,7 @@
 	"require": {
 		"php": "^8.4",
 		"latte/latte": "^3.0.9",
-		"nette/di": "^3.0"
+		"nette/di": "^3.2.6"
 	},
 	"autoload": {
 		"psr-4": {"Spaze\\SubresourceIntegrity\\": "src"}

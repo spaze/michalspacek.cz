@@ -3,7 +3,7 @@
         'name' => 'spaze/lambda-security-txt',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => '5e432118ae78ec2e1cf1aa936e0b76a9c5360e20',
+        'reference' => 'd464a8d24ed81087654e923bb918599fe2763746',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -112,7 +112,7 @@
         'spaze/lambda-security-txt' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => '5e432118ae78ec2e1cf1aa936e0b76a9c5360e20',
+            'reference' => 'd464a8d24ed81087654e923bb918599fe2763746',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

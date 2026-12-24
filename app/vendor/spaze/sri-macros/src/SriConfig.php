@@ -6,8 +6,10 @@ namespace Spaze\SubresourceIntegrity;
 use Spaze\SubresourceIntegrity\Exceptions\CannotGetFilePathForRemoteResourceException;
 use Spaze\SubresourceIntegrity\Exceptions\HashFileException;
 use Spaze\SubresourceIntegrity\Exceptions\InvalidResourceAliasException;
-use Spaze\SubresourceIntegrity\Exceptions\ShouldNotHappenException;
+use Spaze\SubresourceIntegrity\Exceptions\NoHashingAlgoException;
+use Spaze\SubresourceIntegrity\Exceptions\UnknownResourceAliasException;
 use Spaze\SubresourceIntegrity\Resource\FileResource;
+use Spaze\SubresourceIntegrity\Resource\ResourceInterface;
 use Spaze\SubresourceIntegrity\Resource\StringResource;
 
 class SriConfig
@@ -36,11 +38,16 @@ class SriConfig
 
 	private LocalMode $localMode = LocalMode::Direct;
 
-	/** @var array<int, HashingAlgo> */
-	private array $hashingAlgos = [];
+	/** @var non-empty-list<HashingAlgo> */
+	private array $hashingAlgos = [HashingAlgo::Sha384];
 
-	/** @var array<string, array<string, LocalFile>> */
-	private array $localResources = [];
+	/**
+	 * Whether the cache key includes modification times of local resource files
+	 */
+	private bool $autoRefresh = false;
+
+	/** @var array<string, LocalFile> */
+	private array $localFiles = [];
 
 
 	public function __construct(
@@ -55,6 +62,12 @@ class SriConfig
 	public function setResources(array $resources): void
 	{
 		$this->resources = $resources;
+	}
+
+
+	public function hasResource(string $alias): bool
+	{
+		return isset($this->resources[$alias]);
 	}
 
 
@@ -104,133 +117,190 @@ class SriConfig
 	 * Set one or more hashing algorithms.
 	 *
 	 * @param array<int, HashingAlgo|string> $algos
+	 * @throws NoHashingAlgoException
 	 */
 	public function setHashingAlgos(array $algos): void
 	{
-		$this->hashingAlgos = array_map(
+		$hashingAlgos = array_values(array_map(
 			fn(HashingAlgo|string $algo) => is_string($algo) ? HashingAlgo::from($algo) : $algo,
 			$algos,
-		);
+		));
+		if ($hashingAlgos === []) {
+			throw new NoHashingAlgoException();
+		}
+		$this->hashingAlgos = $hashingAlgos;
 	}
 
 
 	/**
-	 * @param string|array<int, string> $resource
-	 * @throws ShouldNotHappenException
+	 * Include modification times of local resource files in the cache key, so that Latte recompiles templates when the files change.
+	 */
+	public function setAutoRefresh(bool $autoRefresh): void
+	{
+		$this->autoRefresh = $autoRefresh;
+	}
+
+
+	/**
+	 * Everything that the compiled templates depend on.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getCacheKey(): array
+	{
+		$key = [
+			'localUrlPrefix' => $this->localUrlPrefix,
+			'localPathPrefix' => $this->localPathPrefix,
+			'localBuildPrefix' => $this->localBuildPrefix,
+			'localMode' => $this->localMode->value,
+			'hashingAlgos' => array_map(fn(HashingAlgo $algo): string => $algo->value, $this->hashingAlgos),
+			'resources' => $this->resources,
+		];
+		if ($this->autoRefresh) {
+			$key['modificationTimes'] = [];
+			foreach ($this->resources as $alias => $resource) {
+				if (is_string($resource)) {
+					$filename = $this->getFileResource($alias)->getFilename();
+					$key['modificationTimes'][$alias] = is_file($filename) ? filemtime($filename) : null;
+				}
+			}
+		}
+		return $key;
+	}
+
+
+	/**
+	 * @param string|array<int, string|StringResource> $resource An alias, or a list of aliases and texts
+	 * @throws InvalidResourceAliasException
 	 */
 	public function getUrl(string|array $resource, ?HtmlElement $targetHtmlElement = null): string
 	{
-		if (!is_array($resource) && $this->isRemote($resource)) {
-			if (!is_array($this->resources[$resource])) {
-				throw new ShouldNotHappenException();
-			}
-			$url = $this->resources[$resource]['url'];
-		} else {
-			$url = sprintf(
-				'%s/%s',
-				$this->localUrlPrefix,
-				$this->localFile($resource, $targetHtmlElement)->getUrl(),
-			);
+		$resources = $this->getResources($resource);
+		$remoteResource = $this->getRemoteResource($resources);
+		if ($remoteResource !== null) {
+			return $remoteResource['url'];
 		}
-		return $url;
+		return sprintf('%s/%s', $this->localUrlPrefix, $this->getLocalFile($resources, $targetHtmlElement)->getUrl());
 	}
 
 
 	/**
-	 * @param string|array<int, string> $resource
-	 * @throws ShouldNotHappenException
+	 * @param string|array<int, string|StringResource> $resource An alias, or a list of aliases and texts
+	 * @throws InvalidResourceAliasException
+	 * @throws HashFileException
 	 */
 	public function getHash(string|array $resource, ?HtmlElement $targetHtmlElement = null): string
 	{
-		if (!is_array($resource) && $this->isRemote($resource)) {
-			if (!is_array($this->resources[$resource])) {
-				throw new ShouldNotHappenException();
+		$resources = $this->getResources($resource);
+		$remoteResource = $this->getRemoteResource($resources);
+		if ($remoteResource !== null) {
+			return is_array($remoteResource['hash']) ? implode(' ', $remoteResource['hash']) : $remoteResource['hash'];
+		}
+		$filename = $this->getLocalFile($resources, $targetHtmlElement)->getFilename();
+		$fileHashes = [];
+		foreach ($this->hashingAlgos as $algo) {
+			$hash = hash_file($algo->value, $filename, true);
+			if ($hash === false) {
+				throw new HashFileException($algo, $filename);
 			}
-			if (is_array($this->resources[$resource]['hash'])) {
-				$hash = implode(' ', $this->resources[$resource]['hash']);
-			} else {
-				$hash = $this->resources[$resource]['hash'];
+			$fileHashes[] = $algo->value . '-' . base64_encode($hash);
+		}
+		return implode(' ', $fileHashes);
+	}
+
+
+	/**
+	 * The tags always pass a list, even for a single resource.
+	 *
+	 * @param string|array<int, string|StringResource> $resources
+	 * @return non-empty-list<string|StringResource>
+	 * @throws InvalidResourceAliasException
+	 */
+	private function getResources(string|array $resources): array
+	{
+		$resources = is_string($resources) ? [$resources] : array_values($resources);
+		if ($resources === []) {
+			throw new InvalidResourceAliasException('No resources given');
+		}
+		foreach ($resources as $resource) {
+			if (is_string($resource) && !$this->hasResource($resource)) {
+				throw new UnknownResourceAliasException($resource);
 			}
-		} else {
-			$fileHashes = [];
-			foreach ($this->hashingAlgos as $algo) {
-				$filename = $this->localFile($resource, $targetHtmlElement)->getFilename();
-				$hash = hash_file($algo->value, $filename, true);
-				if (!$hash) {
-					throw new HashFileException($algo, $filename);
+		}
+		return $resources;
+	}
+
+
+	/**
+	 * @param non-empty-list<string|StringResource> $resources
+	 * @return array{url: string, hash: string|array<int, string>}|null
+	 * @throws InvalidResourceAliasException
+	 */
+	private function getRemoteResource(array $resources): ?array
+	{
+		foreach ($resources as $resource) {
+			if (is_string($resource) && is_array($this->resources[$resource])) {
+				if (count($resources) > 1) {
+					throw new InvalidResourceAliasException("Remote resource '{$resource}' can't be combined with other resources");
 				}
-				$fileHashes[] = $algo->value . '-' . base64_encode($hash);
+				return $this->resources[$resource];
 			}
-			$hash = implode(' ', $fileHashes);
 		}
-		return $hash;
-	}
-
-
-	private function isRemote(string $resource): bool
-	{
-		$isArray = isset($this->resources[$resource]) && is_array($this->resources[$resource]);
-		if ($isArray && $this->isCombo($resource)) {
-			throw new InvalidResourceAliasException();
-		}
-		return $isArray;
+		return null;
 	}
 
 
 	/**
-	 * @param string|array<int, string> $resource
-	 * @throws ShouldNotHappenException
-	 * @throws CannotGetFilePathForRemoteResourceException
+	 * @param non-empty-list<string|StringResource> $resources
+	 * @throws InvalidResourceAliasException
 	 */
-	private function localFile(string|array $resource, ?HtmlElement $targetHtmlElement = null): LocalFile
+	private function getLocalFile(array $resources, ?HtmlElement $targetHtmlElement): LocalFile
 	{
-		$resourceKey = implode(self::BUILD_SEPARATOR, (array)$resource);
-		if (empty($this->localResources[$this->localMode->value][$resourceKey])) {
-			switch ($this->localMode) {
-				case LocalMode::Direct:
-					if (is_array($resource) || $this->isCombo($resource)) {
-						throw new InvalidResourceAliasException();
-					}
-					$url = $this->getFilePath($resource);
-					$cwd = getcwd();
-					if (!$cwd) {
-						throw new ShouldNotHappenException();
-					}
-					$filename = sprintf('%s/%s/%s', rtrim($cwd, '/'), ltrim($this->localPathPrefix, '/'), $url);
-					$localFile = new LocalFile($url, $filename);
-					break;
-				case LocalMode::Build:
-					$resources = [];
-					foreach ((array)$resource as $value) {
-						if (!isset($this->resources[$value])) {
-							$resources[] = new StringResource($value);
-						} else {
-							$resources[] = $this->getFileResource($value);
-						}
-					}
-					$localFile = $this->fileBuilder->build($resources, $this->localPathPrefix, $this->localBuildPrefix, $targetHtmlElement);
-					break;
-			}
-			$this->localResources[$this->localMode->value][$resourceKey] = $localFile;
+		$key = serialize([$this->localMode, $targetHtmlElement, $resources]);
+		if (!isset($this->localFiles[$key])) {
+			$this->localFiles[$key] = match ($this->localMode) {
+				LocalMode::Direct => $this->getDirectLocalFile($resources),
+				LocalMode::Build => $this->fileBuilder->build(
+					array_map(
+						fn(string|StringResource $resource): ResourceInterface => is_string($resource) ? $this->getFileResource($resource) : $resource,
+						$resources,
+					),
+					$this->localPathPrefix,
+					$this->localBuildPrefix,
+					$targetHtmlElement,
+				),
+			};
 		}
-		return $this->localResources[$this->localMode->value][$resourceKey];
+		return $this->localFiles[$key];
 	}
 
 
 	/**
-	 * Whether the resource is a combination one (e.g. foo+bar).
+	 * @param non-empty-list<string|StringResource> $resources
+	 * @throws InvalidResourceAliasException
 	 */
-	private function isCombo(string $resource): bool
+	private function getDirectLocalFile(array $resources): LocalFile
 	{
-		return strpos($resource, self::BUILD_SEPARATOR) !== false;
+		if (count($resources) > 1) {
+			throw new InvalidResourceAliasException('Resources can be combined only in build mode');
+		}
+		$resource = $resources[0];
+		if (!is_string($resource)) {
+			throw new InvalidResourceAliasException('Text can be used only in build mode');
+		}
+		return new LocalFile($this->getFilePath($resource), $this->getFileResource($resource)->getFilename());
 	}
 
 
 	/**
+	 * @throws UnknownResourceAliasException
 	 * @throws CannotGetFilePathForRemoteResourceException
 	 */
 	private function getFilePath(string $resource): string
 	{
+		if (!isset($this->resources[$resource])) {
+			throw new UnknownResourceAliasException($resource);
+		}
 		if (is_array($this->resources[$resource])) {
 			throw new CannotGetFilePathForRemoteResourceException($resource);
 		}
@@ -239,11 +309,13 @@ class SriConfig
 
 
 	/**
+	 * @throws UnknownResourceAliasException
 	 * @throws CannotGetFilePathForRemoteResourceException
 	 */
 	public function getFileResource(string $resource): FileResource
 	{
-		return new FileResource(sprintf('%s/%s', $this->localPathPrefix, $this->getFilePath($resource)));
+		$path = $this->getFilePath($resource);
+		return new FileResource($this->localPathPrefix === '' ? $path : "{$this->localPathPrefix}/{$path}");
 	}
 
 }

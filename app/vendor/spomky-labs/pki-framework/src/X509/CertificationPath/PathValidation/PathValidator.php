@@ -11,10 +11,12 @@ use LogicException;
 use RuntimeException;
 use SpomkyLabs\Pki\CryptoBridge\Crypto;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\PublicKeyInfo;
+use SpomkyLabs\Pki\X501\ASN1\AttributeTypeAndValue;
 use SpomkyLabs\Pki\X501\StringPrep\Exception\StringPreparationException;
 use SpomkyLabs\Pki\X509\Certificate\Certificate;
 use SpomkyLabs\Pki\X509\Certificate\Extension\CertificatePolicy\PolicyInformation;
 use SpomkyLabs\Pki\X509\Certificate\Extension\Extension;
+use SpomkyLabs\Pki\X509\Certificate\Extension\NameConstraints\GeneralSubtree;
 use SpomkyLabs\Pki\X509\Certificate\Extension\NameConstraints\GeneralSubtrees;
 use SpomkyLabs\Pki\X509\Certificate\TBSCertificate;
 use SpomkyLabs\Pki\X509\CertificationPath\Exception\PathValidationException;
@@ -261,6 +263,9 @@ final class PathValidator
     /**
      * Apply wrap-up procedure according to RFC 5280 section 6.1.5.
      *
+     * A requireExplicitPolicy below 0 in the end-entity certificate counts as 0, as a value below 0 does in the
+     * certificates before it.
+     *
      * @see https://tools.ietf.org/html/rfc5280#section-6.1.5
      */
     private function wrapUp(ValidatorState $state, Certificate $cert): ValidatorState
@@ -275,7 +280,7 @@ final class PathValidator
         if ($extensions->hasPolicyConstraints()) {
             $ext = $extensions->policyConstraints();
             if ($ext->hasRequireExplicitPolicy() &&
-                $ext->requireExplicitPolicy() === 0) {
+                $ext->requireExplicitPolicy() <= 0) {
                 $state = $state->withExplicitPolicy(0);
             }
         }
@@ -434,49 +439,52 @@ final class PathValidator
 
     /**
      * Check that every name of the certificate falls within the permitted subtrees.
+     *
+     * The state holds the intersection of the constraints of each certificate processed so far, so a name must fall
+     * within every one of them. RFC 5280 4.2.1.10: restrictions apply only when the constrained name form is present,
+     * hence a certificate that lays down no subtree of the form of a name leaves that name unrestricted.
+     *
+     * The subtrees of each certificate are first sorted by form, so that a name only meets the certificates that
+     * constrain its form, and within them the subtrees of its form. That is the work countNameConstraintComparisons()
+     * bounds: a name of another form than every subtree costs nothing.
      */
     private function checkPermittedSubtrees(ValidatorState $state, Certificate $cert): void
     {
-        $permitted = $state->permittedSubtrees();
-        if (count($permitted) === 0) {
+        $forms = [];
+        foreach ($state->permittedSubtrees() as $subtrees) {
+            foreach ($subtrees->forms() as $tag => $sameForm) {
+                $forms[$tag][] = $sameForm;
+            }
+        }
+        if (count($forms) === 0) {
             return;
         }
         foreach ($this->certificateNames($cert) as $name) {
-            // the state holds the intersection of the constraints of each certificate processed so far,
-            // so the name must fall within every one of them
-            foreach ($permitted as $subtrees) {
-                $this->checkPermittedName($name, $subtrees);
+            foreach ($forms[$name->tag()] ?? [] as $sameForm) {
+                $this->checkPermittedName($name, $sameForm);
             }
         }
     }
 
     /**
-     * Check that a name falls within one of the subtrees constraining its own type.
+     * Check that a name falls within one of the subtrees of its own form that one certificate laid down.
      *
-     * RFC 5280 4.2.1.10: restrictions apply only when the constrained name form is present, hence a name of a type
-     * that no subtree constrains is unrestricted.
+     * @param list<GeneralSubtree> $subtrees The subtrees of one certificate that have the form of the name
      */
-    private function checkPermittedName(GeneralName $name, GeneralSubtrees $subtrees): void
+    private function checkPermittedName(GeneralName $name, array $subtrees): void
     {
-        $constrained = false;
-        foreach ($subtrees->all() as $subtree) {
-            if ($subtree->base()->tag() !== $name->tag()) {
-                continue;
-            }
-            $constrained = true;
+        foreach ($subtrees as $subtree) {
             if (NameConstraintsMatcher::matches($subtree, $name)) {
                 return;
             }
         }
-        if ($constrained) {
-            throw new PathValidationException(
-                "Name '{$name->string()}' is not within the permitted subtrees."
-            );
-        }
+        throw new PathValidationException("Name '{$name->string()}' is not within the permitted subtrees.");
     }
 
     /**
      * Check that no name of the certificate falls within the excluded subtrees.
+     *
+     * Only the subtrees of the form of a name are visited, as countNameConstraintComparisons() counts.
      */
     private function checkExcludedSubtrees(ValidatorState $state, Certificate $cert): void
     {
@@ -484,11 +492,9 @@ final class PathValidator
         if ($excluded === null) {
             return;
         }
+        $forms = $excluded->forms();
         foreach ($this->certificateNames($cert) as $name) {
-            foreach ($excluded->all() as $subtree) {
-                if ($subtree->base()->tag() !== $name->tag()) {
-                    continue;
-                }
+            foreach ($forms[$name->tag()] ?? [] as $subtree) {
                 // a name is excluded as soon as it may stand for a name of the subtree, which a wildcard does
                 if (NameConstraintsMatcher::intersects($subtree, $name)) {
                     throw new PathValidationException(
@@ -526,10 +532,28 @@ final class PathValidator
         }
         foreach ($subject->all() as $rdn) {
             foreach ($rdn->allOf(self::ATTR_EMAIL_ADDRESS) as $attribute) {
-                $names[] = RFC822Name::create($attribute->value()->stringValue());
+                $names[] = self::emailAddressName($attribute);
             }
         }
         return $names;
+    }
+
+    /**
+     * Read an emailAddress attribute of the subject as an rfc822Name.
+     *
+     * @throws PathValidationException If the address cannot be an rfc822Name.
+     */
+    private static function emailAddressName(AttributeTypeAndValue $attribute): RFC822Name
+    {
+        try {
+            return RFC822Name::create($attribute->value()->stringValue());
+        } catch (RuntimeException $e) {
+            throw new PathValidationException(
+                'An emailAddress of the subject cannot be checked against the name constraints: ' . $e->getMessage(),
+                0,
+                $e
+            );
+        }
     }
 
     /**
