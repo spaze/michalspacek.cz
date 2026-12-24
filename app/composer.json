@@ -42,7 +42,7 @@
 		"spaze/nonce-generator": "^4.0",
 		"spaze/phpinfo": "^2.0.1",
 		"spaze/security-txt": "^3.3",
-		"spaze/sri-macros": "^2.0",
+		"spaze/sri-macros": "^3.0",
 		"spaze/svg-icons-latte": "^1.0",
 		"symfony/cache": "^8.0",
 		"symfony/cache-contracts": "^3.4",

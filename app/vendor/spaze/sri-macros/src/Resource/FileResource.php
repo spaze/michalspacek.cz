@@ -26,7 +26,7 @@ class FileResource implements ResourceInterface
 	public function getContent(): string
 	{
 		$content = file_get_contents($this->filename);
-		if (!$content) {
+		if ($content === false) {
 			throw new CannotGetFileContentException($this->filename);
 		}
 		return $content;

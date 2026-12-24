@@ -9,6 +9,7 @@ use Latte\Extension;
 use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\ResourceHashNode;
 use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\ResourceUrlNode;
 use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\ScriptNode;
+use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\SriNode;
 use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\SriNodeFactory;
 use Spaze\SubresourceIntegrity\Bridges\Latte\Nodes\StyleSheetNode;
 use Spaze\SubresourceIntegrity\SriConfig;
@@ -23,6 +24,9 @@ class LatteExtension extends Extension
 	}
 
 
+	/**
+	 * @return array<string, callable(Tag): SriNode>
+	 */
 	public function getTags(): array
 	{
 		return [
@@ -36,15 +40,11 @@ class LatteExtension extends Extension
 
 
 	/**
-	 * @return list<string>
+	 * @return array<string, mixed>
 	 */
 	public function getCacheKey(Engine $engine): array
 	{
-		return [
-			$this->sriConfig->getLocalUrlPrefix(),
-			$this->sriConfig->getLocalPathPrefix(),
-			$this->sriConfig->getLocalBuildPrefix(),
-		];
+		return $this->sriConfig->getCacheKey();
 	}
 
 }
