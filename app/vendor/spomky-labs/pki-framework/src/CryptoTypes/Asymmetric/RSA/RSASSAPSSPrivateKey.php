@@ -9,8 +9,8 @@ use SpomkyLabs\Pki\ASN1\Type\Primitive\Integer;
 use SpomkyLabs\Pki\ASN1\Type\UnspecifiedType;
 use SpomkyLabs\Pki\CryptoEncoding\PEM;
 use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\AlgorithmIdentifier;
-use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Asymmetric\RSAPSSSSAEncryptionAlgorithmIdentifier;
 use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Feature\AlgorithmIdentifierType;
+use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Signature\RSASSAPSSAlgorithmIdentifier;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\PrivateKey;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\PublicKey;
 use UnexpectedValueException;
@@ -193,7 +193,7 @@ final class RSASSAPSSPrivateKey extends PrivateKey
      */
     public function algorithmIdentifier(): AlgorithmIdentifierType
     {
-        return $this->algorithmIdentifier ?? RSAPSSSSAEncryptionAlgorithmIdentifier::create();
+        return $this->algorithmIdentifier ?? RSASSAPSSAlgorithmIdentifier::fromASN1Params();
     }
 
     /**

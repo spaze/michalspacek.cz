@@ -17,9 +17,11 @@ use SpomkyLabs\Pki\ASN1\Type\UnspecifiedType;
 use SpomkyLabs\Pki\CryptoEncoding\PEM;
 use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\AlgorithmIdentifier;
 use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Asymmetric\ECPublicKeyAlgorithmIdentifier;
+use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Asymmetric\MLDSAAlgorithmIdentifier;
 use SpomkyLabs\Pki\CryptoTypes\AlgorithmIdentifier\Feature\AlgorithmIdentifierType;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\Attribute\OneAsymmetricKeyAttributes;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\EC\ECPrivateKey;
+use SpomkyLabs\Pki\CryptoTypes\Asymmetric\MLDSA\MLDSAPrivateKey;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\RFC8410\Curve25519\Ed25519PrivateKey;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\RFC8410\Curve25519\X25519PrivateKey;
 use SpomkyLabs\Pki\CryptoTypes\Asymmetric\RFC8410\Curve448\Ed448PrivateKey;
@@ -57,6 +59,9 @@ class OneAsymmetricKey
     private int $version;
 
     /**
+     * Without a version, the key has the one RFC 5958 section 2 gives it: "If publicKey is present, then version is set
+     * to v2 else version is set to v1."
+     *
      * @param AlgorithmIdentifierType $algo Algorithm
      * @param null|OneAsymmetricKeyAttributes $attributes Optional attributes
      * @param null|BitString $publicKeyData Optional public key
@@ -68,7 +73,7 @@ class OneAsymmetricKey
         protected ?BitString $publicKeyData = null,
         ?int $version = null
     ) {
-        $this->version = $version ?? self::VERSION_2;
+        $this->version = $version ?? ($publicKeyData === null ? self::VERSION_1 : self::VERSION_2);
     }
 
     public static function create(
@@ -150,6 +155,9 @@ class OneAsymmetricKey
      */
     public static function fromPEM(PEM $pem): self
     {
+        if ($pem->isEncrypted() || $pem->type() === PEM::TYPE_ENCRYPTED_PRIVATE_KEY) {
+            throw new UnexpectedValueException('PEM is encrypted, use PrivateKeyInfo::fromEncryptedPEM().');
+        }
         return match ($pem->type()) {
             PEM::TYPE_PRIVATE_KEY => self::fromDER($pem->data()),
             PEM::TYPE_RSA_PRIVATE_KEY => self::fromPrivateKey(RSAPrivateKey::fromDER($pem->data())),
@@ -234,6 +242,15 @@ class OneAsymmetricKey
             case AlgorithmIdentifier::OID_X448:
                 $pubkey = $this->publicKeyData?->string();
                 return X448PrivateKey::fromOctetString(OctetString::fromDER($this->privateKeyData), $pubkey)
+                    ->withVersion($this->version)
+                    ->withAttributes($this->attributes);
+            case AlgorithmIdentifier::OID_ML_DSA_44:
+            case AlgorithmIdentifier::OID_ML_DSA_65:
+            case AlgorithmIdentifier::OID_ML_DSA_87:
+                if (! $algo instanceof MLDSAAlgorithmIdentifier) {
+                    throw new UnexpectedValueException('Not an ML-DSA algorithm.');
+                }
+                return MLDSAPrivateKey::fromDER($algo, $this->privateKeyData, $this->publicKeyData?->string())
                     ->withVersion($this->version)
                     ->withAttributes($this->attributes);
             default:

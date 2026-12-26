@@ -99,6 +99,7 @@ parameters:
 				- vendor/nette/caching/src/Caching/Cache.php
 				- vendor/nette/database/src/Database/*.php
 				- vendor/nette/di/src/DI/*.php
+				- vendor/spomky-labs/pki-framework/src/CryptoTypes/Asymmetric/Encryption/LegacyPEMEncryption.php
 				- vendor/symfony/config/Resource/DirectoryResource.php
 				- vendor/symfony/uid/Uuid.php
 				- vendor/tracy/tracy/src/Tracy/Logger/Logger.php
@@ -124,6 +125,7 @@ parameters:
 			function: 'hash()'
 			message: 'use hash() with at least SHA-256 for secure hash, or password_hash() for passwords'
 			allowIn:
+				- vendor/spomky-labs/pki-framework/src/X509/AttributeCertificate/ObjectDigestInfo.php
 				- vendor/web-auth/cose-lib/src/Algorithm/Hash/SHA1.php
 			allowExceptCaseInsensitiveParams:
 				1: 'sha1'
