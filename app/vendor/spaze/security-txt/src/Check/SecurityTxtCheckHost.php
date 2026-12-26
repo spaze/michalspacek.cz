@@ -33,10 +33,10 @@ use Uri\WhatWg\Url;
 final class SecurityTxtCheckHost
 {
 
-	/** @var list<callable(positive-int, DateTimeImmutable): void> */
+	/** @var list<callable(non-negative-int, DateTimeImmutable): void> */
 	private array $onIsExpired = [];
 
-	/** @var list<callable(positive-int, DateTimeImmutable): void> */
+	/** @var list<callable(non-negative-int, DateTimeImmutable): void> */
 	private array $onExpires = [];
 
 	/** @var list<callable(SecurityTxtHost): void> */
@@ -200,6 +200,17 @@ final class SecurityTxtCheckHost
 
 
 	/**
+	 * Called when the connection to the IPv6 address of a host couldn't be made, before the IPv4 address is tried
+	 *
+	 * @param callable(SecurityTxtCannotOpenUrlException $exception, string $ipAddress): void $onIpv4Fallback
+	 */
+	public function addOnIpv4Fallback(callable $onIpv4Fallback): void
+	{
+		$this->fetcher->addOnIpv4Fallback($onIpv4Fallback);
+	}
+
+
+	/**
 	 * Called only when the file at the other location is used, a failure that leaves no file anywhere is thrown instead
 	 *
 	 * @param callable(SecurityTxtFetcherException $exception): void $onUrlFailed
@@ -211,7 +222,7 @@ final class SecurityTxtCheckHost
 
 
 	/**
-	 * @param callable(positive-int $daysAgo, DateTimeImmutable $expiryDate): void $onIsExpired
+	 * @param callable(non-negative-int $daysAgo, DateTimeImmutable $expiryDate): void $onIsExpired
 	 */
 	public function addOnIsExpired(callable $onIsExpired): void
 	{
@@ -220,7 +231,7 @@ final class SecurityTxtCheckHost
 
 
 	/**
-	 * @param callable(positive-int $inDays, DateTimeImmutable $expiryDate): void $onExpires
+	 * @param callable(non-negative-int $inDays, DateTimeImmutable $expiryDate): void $onExpires
 	 */
 	public function addOnExpires(callable $onExpires): void
 	{

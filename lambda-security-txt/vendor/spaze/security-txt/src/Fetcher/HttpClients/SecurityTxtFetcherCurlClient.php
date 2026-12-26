@@ -6,6 +6,7 @@ namespace Spaze\SecurityTxt\Fetcher\HttpClients;
 use CurlHandle;
 use LogicException;
 use Override;
+use Spaze\SecurityTxt\Fetcher\Exceptions\SecurityTxtCannotConnectException;
 use Spaze\SecurityTxt\Fetcher\Exceptions\SecurityTxtCannotOpenUrlContentEncodingException;
 use Spaze\SecurityTxt\Fetcher\Exceptions\SecurityTxtCannotOpenUrlException;
 use Spaze\SecurityTxt\Fetcher\Exceptions\SecurityTxtCannotOpenUrlExtensionNotLoadedException;
@@ -16,6 +17,7 @@ use Spaze\SecurityTxt\Fetcher\SecurityTxtFetcherResponse;
 use Spaze\SecurityTxt\Fetcher\SecurityTxtFetcherUrl;
 use Spaze\SecurityTxt\Fetcher\SecurityTxtIpAddressType;
 use Spaze\SecurityTxt\SecurityTxtHost;
+use Spaze\SecurityTxt\SecurityTxtTrim;
 
 final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherHttpClient
 {
@@ -106,7 +108,7 @@ final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherH
 			CURLOPT_HEADER => false,
 			CURLOPT_RESOLVE => [sprintf('%s:%s:%s', $host->getAscii(), $port ?? $defaultPort, $ipAddressType === SecurityTxtIpAddressType::V6 ? "[{$ipAddress}]" : $ipAddress)],
 			CURLOPT_HEADERFUNCTION => function (CurlHandle $ch, string $header) use (&$rawHeaders): int {
-				$rawHeaders[] = trim($header);
+				$rawHeaders[] = trim($header, SecurityTxtTrim::CHARACTERS);
 				return strlen($header);
 			},
 			CURLOPT_WRITEFUNCTION => function (CurlHandle $ch, string $data) use (&$contents, &$truncated): int {
@@ -136,6 +138,8 @@ final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherH
 				throw new SecurityTxtCannotOpenUrlContentEncodingException($url->getUrl(), $url->getRedirects(), $ipAddress, $ipAddressType, $contentEncoding);
 			}
 			if ($error !== CURLE_WRITE_ERROR || !$truncated) {
+				// A timeout is reported with the same error before and after connecting, only the time it took to connect says which one it was
+				$cannotConnect = $error === CURLE_COULDNT_CONNECT || ($error === CURLE_OPERATION_TIMEDOUT && curl_getinfo($ch, CURLINFO_CONNECT_TIME_T) === 0);
 				// Deliberately not curl_error(), that one embeds server controlled strings, see the exception's $error docs
 				throw new SecurityTxtCannotOpenUrlException(
 					$url->getUrl(),
@@ -143,6 +147,7 @@ final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherH
 					$ipAddress,
 					$ipAddressType,
 					curl_strerror($error),
+					$cannotConnect ? new SecurityTxtCannotConnectException() : null,
 				);
 			}
 		}
@@ -190,9 +195,9 @@ final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherH
 				$final = (int)$matches[1] >= 200;
 				continue;
 			}
-			$parts = explode(':', $line, 2);
-			if (count($parts) === 2 && strtolower(trim($parts[0])) === 'content-encoding' && trim($parts[1]) !== '') {
-				$codings[] = trim($parts[1]);
+			$parts = array_map(fn(string $part): string => trim($part, SecurityTxtTrim::CHARACTERS), explode(':', $line, 2));
+			if (count($parts) === 2 && strtolower($parts[0]) === 'content-encoding' && $parts[1] !== '') {
+				$codings[] = $parts[1];
 			}
 		}
 		return $final && $codings !== [] ? implode(', ', $codings) : null;
@@ -217,7 +222,7 @@ final readonly class SecurityTxtFetcherCurlClient implements SecurityTxtFetcherH
 			}
 			$parts = explode(':', $line, 2);
 			if (count($parts) === 2) {
-				$headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+				$headers[strtolower(trim($parts[0], SecurityTxtTrim::CHARACTERS))] = trim($parts[1], SecurityTxtTrim::CHARACTERS);
 			}
 		}
 		return $headers;

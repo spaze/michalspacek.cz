@@ -30,7 +30,7 @@ final readonly class SecurityTxtJsonValueFactory
 
 
 	/**
-	 * The one UTF-8 test, the parser names `SecurityTxtContentNotUtf8` by it and the wire decides by it what goes as Base64.
+	 * The one UTF-8 test, the parser names `SecurityTxtContentNotUtf8` by it, unless the file is in UTF-16, and the wire decides by it what goes as Base64.
 	 */
 	public function isUtf8(string $value): bool
 	{

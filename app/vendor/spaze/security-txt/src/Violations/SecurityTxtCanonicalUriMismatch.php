@@ -4,6 +4,7 @@ declare(strict_types = 1);
 namespace Spaze\SecurityTxt\Violations;
 
 use Spaze\SecurityTxt\Fields\SecurityTxtField;
+use Uri\WhatWg\Url;
 
 final class SecurityTxtCanonicalUriMismatch extends SecurityTxtSpecViolation
 {
@@ -46,7 +47,7 @@ final class SecurityTxtCanonicalUriMismatch extends SecurityTxtSpecViolation
 		parent::__construct(
 			func_get_args(),
 			$messageFormat,
-			[self::asUrl($uri), SecurityTxtField::Canonical->value, ...array_map(self::asUrl(...), $canonicalUris)],
+			[self::asUrl($uri), SecurityTxtField::Canonical->value, ...array_map(fn(string $canonicalUri): string|Url => self::asUrl($canonicalUri), $canonicalUris)],
 			'draft-foudil-securitytxt-05',
 			null,
 			$howToFixFormat,

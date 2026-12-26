@@ -29,10 +29,7 @@ final class SecurityTxtUrlParser
 		}
 
 		// $url = example.com or example.com/foo or /example.com or //example.com and so on
-		if (
-			is_array($errors)
-			&& array_any($errors, fn($error): bool => $error instanceof UrlValidationError && $error->type === UrlValidationErrorType::MissingSchemeNonRelativeUrl)
-		) {
+		if (array_any($errors, fn(UrlValidationError $error): bool => $error->type === UrlValidationErrorType::MissingSchemeNonRelativeUrl)) {
 			return $this->getUrl("https://{$url}");
 		}
 

@@ -74,7 +74,7 @@ When specified, the top-level `/security.txt` location must also exist (or be re
 
 `bool $noIpv6 = false`
 
-Because some environments do not support IPv6, looking at you GitHub Actions
+Because some environments do not support IPv6, looking at you GitHub Actions. You don't have to set it there though: when the connection to the IPv6 address of a host can't be made, its IPv4 address is used instead. Set it to use only IPv4 right away
 
 `?int $maxAllowedRedirects = null`
 
@@ -129,7 +129,7 @@ The size of the file is limited when fetching the contents from remote hosts. By
 
 ## Timeouts
 Connecting to a host has to finish in 5 seconds and the whole transfer of one URL in 10, by default. Both are `SecurityTxtFetcherCurlClient` constructor parameters, `$connectTimeout` and `$timeout`, in seconds. Both must be greater than 0, and `$connectTimeout` must not be greater than `$timeout`, because `$timeout` covers connecting too, the constructor throws a `LogicException` otherwise. So when setting `$timeout` below 5, set `$connectTimeout` as well.
-Redirects are followed by the library and every hop gets its own timeout, so fetching one location takes at most `(1 + $maxAllowedRedirects) * $timeout` seconds, and there are two locations. To limit how long a whole check can take, set `$timeout` here and `$maxAllowedRedirects` in `SecurityTxtFetcher` together, for example `timeout: 5` and `maxAllowedRedirects: 2` gives 15 seconds per location. DNS lookups, one per hop, are not included, see [DNS lookups](#dns-lookups).
+Redirects are followed by the library and every hop gets its own timeout, so fetching one location takes at most `(1 + $maxAllowedRedirects) * $timeout` seconds, and there are two locations. To limit how long a whole check can take, set `$timeout` here and `$maxAllowedRedirects` in `SecurityTxtFetcher` together, for example `timeout: 5` and `maxAllowedRedirects: 2` gives 15 seconds per location. When the connection to an IPv6 address can't be made and an IPv4 address is used instead, the hop takes up to `$connectTimeout` seconds more, set `$noIpv6` to avoid that. DNS lookups, one per hop, are not included, see [DNS lookups](#dns-lookups).
 A hop that times out throws `SecurityTxtCannotOpenUrlException`. A transfer that stalls under 10 bytes per second is given up too, after a window derived from `$timeout`, so lowering the timeout never disables that.
 
 ## Fetching restrictions
@@ -139,8 +139,8 @@ The file is fetched from hosts you don't control, so the fetcher is restrictive 
 - Redirects are followed by the library, not by curl, at most 5 by default. Every target goes through the same checks as the original URL, and a redirect back to a URL already visited stops with `SecurityTxtRedirectLoopException`.
 - A redirect to a URL longer than 1000 characters is not followed and throws `SecurityTxtRedirectUrlTooLongException`. No `security.txt` needs one, and before PHP 8.5.8 parsing one could put leftover memory of the PHP process into its path, so the `Location` header is measured before it is parsed, and generously: every character that may be percent-encoded counts as three, and a relative one counts with the path it is resolved against.
 - A redirect to a URL that comes back from parsing with anything but printable ASCII in it, which PHP before 8.5.12 can do, is not followed and throws `SecurityTxtCannotParseHostnameException`.
-- The host is resolved by the library and each address is validated before connecting: private and reserved ranges are rejected, only publicly routable addresses are used. IPv6 addresses are also checked for NAT64, because those embed an IPv4 address the range check can't see: an address with the RFC 6052 well-known prefix (`64:ff9b::/96`) is rejected when the IPv4 it embeds is not public, and the RFC 8215 local-use prefix (`64:ff9b:1::/48`) is rejected as a whole.
-- curl then connects to that validated address, and the response is rejected with `SecurityTxtConnectedToWrongIpAddressException` when it turns out to have talked to a different one.
+- The host is resolved by the library and each address is validated before connecting: private and reserved ranges are rejected, only publicly routable addresses are used. Which ranges those are is decided by PHP's `filter_var()`, and also by [ip-lib](https://packagist.org/packages/mlocati/ip-lib) when it is installed. Each has a list of its own and ip-lib's has ranges PHP takes as public, like multicast, so when you fetch, install it too with `composer require mlocati/ip-lib`. An IPv6 address has to be from `2000::/3`, the only range IANA assigns global unicast addresses from, any other is rejected. The only exception is the RFC 6052 NAT64 well-known prefix (`64:ff9b::/96`), because that is how an IPv6-only host reaches an IPv4-only site: such an address embeds an IPv4 address, and is rejected when that one is not public. When connecting over IPv6 to a host that has IPv4 addresses too, those have to be public as well, because a DNS64 resolver makes an IPv6 address up from an IPv4 one, and under a NAT64 prefix that a network picks itself, that address can't be told from any other.
+- curl then connects to that validated address, and the response is rejected with `SecurityTxtConnectedToWrongIpAddressException` when it turns out to have talked to a different one. When the connection to an IPv6 address can't be made, an IPv4 address of the same host is used instead, one that has been validated too.
 - The certificate and the hostname are verified, and the connection times out after 5 seconds, the whole transfer after 10, both configurable, see [Timeouts](#timeouts).
 
 ## DNS lookups
@@ -300,7 +300,7 @@ Parameters:
 - `--colors`: Enables colored output using red, green, and other colors for better readability.
 - `--strict`: Upgrades all warnings to errors, enforcing stricter validation.
 - `--require-top-level-location`: When specified, the `/security.txt` location must also exist or be redirected, otherwise a warning will be issued.
-- `--no-ipv6`: Disables IPv6 usage. When this option is set, the script effectively ignores AAAA DNS records and uses only A records.
+- `--no-ipv6`: Disables IPv6 usage. When this option is set, the script effectively ignores AAAA DNS records and uses only A records. Without it, an IPv6 address is tried first, and an IPv4 one is used when the connection can't be made, `--verbose` says so.
 
 The script returns the following status codes:
 - `0`: The file is valid.
