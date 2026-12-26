@@ -9,23 +9,29 @@
 		}
 	],
 	"require": {
-		"php": "^8.5"
+		"php": "^8.5",
+		"ext-filter": "*"
 	},
 	"require-dev": {
+		"mlocati/ip-lib": "^1.22.3",
 		"nette/tester": "^2.5",
 		"php-parallel-lint/php-console-highlighter": "^1.0",
 		"php-parallel-lint/php-parallel-lint": "^1.3",
-		"phpstan/phpstan": "^2.2.1",
+		"phpstan/phpstan": "^2.4.0",
 		"phpstan/phpstan-strict-rules": "^2.0",
-		"psalm/phar": "^6.10",
+		"psalm/phar": "^7.28",
 		"shipmonk/dead-code-detector": "^1.0",
 		"spaze/coding-standard": "^1.9",
 		"spaze/phpcs-phar": "^4.0",
 		"spaze/phpstan-disallowed-calls": "^4.5"
 	},
+	"conflict": {
+		"mlocati/ip-lib": "<1.22.3"
+	},
 	"suggest": {
 		"ext-curl": "To validate security.txt on remote hosts",
-		"ext-gnupg": "Needed to verify and create signatures"
+		"ext-gnupg": "Needed to verify and create signatures",
+		"mlocati/ip-lib": "To refuse more addresses that aren't public when fetching"
 	},
 	"config": {
 		"sort-packages": true

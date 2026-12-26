@@ -6,7 +6,8 @@
 	"require": {
 		"php": "^8.5",
 		"bref/bref": "^3.0",
-		"spaze/security-txt": "^3.3"
+		"mlocati/ip-lib": "^1.22",
+		"spaze/security-txt": "^3.4"
 	},
 	"config": {
 		"sort-packages": true

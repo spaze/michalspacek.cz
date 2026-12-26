@@ -30,6 +30,10 @@ class ComposerStaticInita9a63cd08c9f38a5ebaa280f57ecea23
         array (
             'Nyholm\\Psr7\\' => 12,
         ),
+        'I' =>
+        array (
+            'IPLib\\' => 6,
+        ),
         'C' =>
         array (
             'Crwlr\\QueryString\\' => 18,
@@ -73,6 +77,10 @@ class ComposerStaticInita9a63cd08c9f38a5ebaa280f57ecea23
         'Nyholm\\Psr7\\' =>
         array (
             0 => __DIR__ . '/..' . '/nyholm/psr7/src',
+        ),
+        'IPLib\\' =>
+        array (
+            0 => __DIR__ . '/..' . '/mlocati/ip-lib/src',
         ),
         'Crwlr\\QueryString\\' =>
         array (

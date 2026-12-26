@@ -206,6 +206,81 @@
             "install-path": "../hollodotme/fast-cgi-client"
         },
         {
+            "name": "mlocati/ip-lib",
+            "version": "1.22.3",
+            "version_normalized": "1.22.3.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/mlocati/ip-lib.git",
+                "reference": "15e7e8f5730612b46044029e688469aec2bd5718"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/mlocati/ip-lib/zipball/15e7e8f5730612b46044029e688469aec2bd5718",
+                "reference": "15e7e8f5730612b46044029e688469aec2bd5718",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=5.3.3"
+            },
+            "require-dev": {
+                "ext-pdo_sqlite": "*",
+                "phpunit/phpunit": "^4.8 || ^5.7 || ^6.5 || ^7.5 || ^8.5 || ^9.5"
+            },
+            "time": "2026-11-27T15:38:43+00:00",
+            "published-time": "2026-11-27T15:40:46+00:00",
+            "type": "library",
+            "installation-source": "dist",
+            "autoload": {
+                "psr-4": {
+                    "IPLib\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Michele Locati",
+                    "email": "mlocati@gmail.com",
+                    "homepage": "https://github.com/mlocati",
+                    "role": "Author"
+                }
+            ],
+            "description": "Handle IPv4, IPv6 addresses and ranges",
+            "homepage": "https://github.com/mlocati/ip-lib",
+            "keywords": [
+                "IP",
+                "address",
+                "addresses",
+                "ipv4",
+                "ipv6",
+                "manage",
+                "managing",
+                "matching",
+                "network",
+                "networking",
+                "range",
+                "subnet"
+            ],
+            "support": {
+                "issues": "https://github.com/mlocati/ip-lib/issues",
+                "source": "https://github.com/mlocati/ip-lib/tree/1.22.3"
+            },
+            "funding": [
+                {
+                    "url": "https://github.com/sponsors/mlocati",
+                    "type": "github"
+                },
+                {
+                    "url": "https://paypal.me/mlocati",
+                    "type": "other"
+                }
+            ],
+            "install-path": "../mlocati/ip-lib"
+        },
+        {
             "name": "nyholm/psr7",
             "version": "1.8.3",
             "version_normalized": "1.8.3.0",
@@ -578,29 +653,34 @@
         },
         {
             "name": "spaze/security-txt",
-            "version": "v3.3.0",
-            "version_normalized": "3.3.0.0",
+            "version": "v3.4.0",
+            "version_normalized": "3.4.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/spaze/security-txt.git",
-                "reference": "56b65f6635824e5f696a5e6cf8a66aa56891eb51"
+                "reference": "faedf165c92639be9c54f5f37add81348a34f928"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/spaze/security-txt/zipball/56b65f6635824e5f696a5e6cf8a66aa56891eb51",
-                "reference": "56b65f6635824e5f696a5e6cf8a66aa56891eb51",
+                "url": "https://api.github.com/repos/spaze/security-txt/zipball/faedf165c92639be9c54f5f37add81348a34f928",
+                "reference": "faedf165c92639be9c54f5f37add81348a34f928",
                 "shasum": ""
             },
             "require": {
+                "ext-filter": "*",
                 "php": "^8.5"
             },
+            "conflict": {
+                "mlocati/ip-lib": "<1.22.3"
+            },
             "require-dev": {
+                "mlocati/ip-lib": "^1.22.3",
                 "nette/tester": "^2.5",
                 "php-parallel-lint/php-console-highlighter": "^1.0",
                 "php-parallel-lint/php-parallel-lint": "^1.3",
-                "phpstan/phpstan": "^2.2.1",
+                "phpstan/phpstan": "^2.4.0",
                 "phpstan/phpstan-strict-rules": "^2.0",
-                "psalm/phar": "^6.10",
+                "psalm/phar": "^7.28",
                 "shipmonk/dead-code-detector": "^1.0",
                 "spaze/coding-standard": "^1.9",
                 "spaze/phpcs-phar": "^4.0",
@@ -608,10 +688,11 @@
             },
             "suggest": {
                 "ext-curl": "To validate security.txt on remote hosts",
-                "ext-gnupg": "Needed to verify and create signatures"
+                "ext-gnupg": "Needed to verify and create signatures",
+                "mlocati/ip-lib": "To refuse more addresses that aren't public when fetching"
             },
-            "time": "2026-11-01T23:34:54+00:00",
-            "published-time": "2026-11-02T00:02:21+00:00",
+            "time": "2026-12-26T03:24:01+00:00",
+            "published-time": "2026-12-26T04:22:29+00:00",
             "bin": [
                 "bin/checksecuritytxt.php"
             ],
@@ -635,7 +716,7 @@
             "description": "security.txt (RFC 9116) generator, parser, validator",
             "support": {
                 "issues": "https://github.com/spaze/security-txt/issues",
-                "source": "https://github.com/spaze/security-txt/tree/v3.3.0"
+                "source": "https://github.com/spaze/security-txt/tree/v3.4.0"
             },
             "install-path": "../spaze/security-txt"
         },

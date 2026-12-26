@@ -22,19 +22,17 @@ final class SecurityTxtPhpDnsProvider implements SecurityTxtDnsProvider
 		if ($records === false) {
 			throw new SecurityTxtHostNotFoundException($url, $host);
 		}
-		$ipRecord = $ipv6Record = null;
+		$ipRecords = [];
+		$ipv6Record = null;
 		foreach ($records as $record) {
-			if ($ipRecord === null && isset($record['ip']) && is_string($record['ip'])) {
-				$ipRecord = $record['ip'];
+			if (isset($record['ip']) && is_string($record['ip'])) {
+				$ipRecords[] = $record['ip'];
 			}
 			if ($ipv6Record === null && isset($record['ipv6']) && is_string($record['ipv6'])) {
 				$ipv6Record = $record['ipv6'];
 			}
-			if ($ipRecord !== null && $ipv6Record !== null) {
-				break;
-			}
 		}
-		return new SecurityTxtDnsRecords($ipRecord, $ipv6Record);
+		return new SecurityTxtDnsRecords($ipRecords[0] ?? null, $ipv6Record, array_slice($ipRecords, 1));
 	}
 
 }

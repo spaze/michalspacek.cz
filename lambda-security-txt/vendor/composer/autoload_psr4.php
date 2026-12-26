@@ -14,6 +14,7 @@ return array(
     'Psr\\Http\\Message\\' => array($vendorDir . '/psr/http-factory/src', $vendorDir . '/psr/http-message/src'),
     'Psr\\Container\\' => array($vendorDir . '/psr/container/src'),
     'Nyholm\\Psr7\\' => array($vendorDir . '/nyholm/psr7/src'),
+    'IPLib\\' => array($vendorDir . '/mlocati/ip-lib/src'),
     'Crwlr\\QueryString\\' => array($vendorDir . '/crwlr/query-string/src'),
     'Bref\\' => array($vendorDir . '/bref/bref/src'),
 );
