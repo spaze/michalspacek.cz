@@ -98,10 +98,7 @@ class PgSqlDriver implements Nette\Database\Driver
 
 	public function formatLike(string $value, int $pos): string
 	{
-		$bs = substr($this->connection->quote('\\'), 1, -1); // standard_conforming_strings = on/off
-		$value = substr($this->connection->quote($value), 1, -1);
-		$value = strtr($value, ['%' => $bs . '%', '_' => $bs . '_', '\\' => '\\\\']);
-		return ($pos <= 0 ? "'%" : "'") . $value . ($pos >= 0 ? "%'" : "'");
+		return $this->connection->quote(($pos <= 0 ? '%' : '') . addcslashes($value, '%_\\') . ($pos >= 0 ? '%' : ''));
 	}
 
 
@@ -172,6 +169,10 @@ class PgSqlDriver implements Nette\Database\Driver
 					WHEN t.typlen > 0 THEN t.typlen  -- length for fixed-length types
 					ELSE NULL
 				END AS size,
+				CASE
+					WHEN a.atttypid IN (1700, 1231) AND a.atttypmod > 0 THEN ((a.atttypmod - 4 + 1024) & 2047) - 1024  -- signed 11-bit number
+					ELSE null
+				END AS scale,
 				NOT (a.attnotnull OR t.typtype = 'd' AND t.typnotnull) AS nullable,
 				pg_catalog.pg_get_expr(ad.adbin, ad.adrelid)::varchar AS default,
 				coalesce(co.contype = 'p' AND (seq.relname IS NOT NULL OR strpos(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), 'nextval') = 1), FALSE) AS autoincrement,
@@ -202,6 +203,7 @@ class PgSqlDriver implements Nette\Database\Driver
 				'table' => (string) $row['table'],
 				'nativetype' => (string) $row['nativetype'],
 				'size' => $row['size'] !== null ? (int) $row['size'] : null,
+				'scale' => $row['scale'] !== null ? (int) $row['scale'] : null,
 				'nullable' => (bool) $row['nullable'],
 				'default' => $row['default'],
 				'autoincrement' => (bool) $row['autoincrement'],

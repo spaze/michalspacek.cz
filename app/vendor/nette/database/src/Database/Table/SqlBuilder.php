@@ -8,7 +8,7 @@
 namespace Nette\Database\Table;
 
 use Nette;
-use Nette\Database\{Conventions, Driver, Explorer, IStructure, SqlLiteral};
+use Nette\Database\{Conventions, Driver, EntityMapping, Explorer, IStructure, SqlLiteral};
 use function count, is_array, strlen;
 
 
@@ -17,6 +17,9 @@ use function count, is_array, strlen;
  */
 class SqlBuilder
 {
+	/** makes a pattern skip quoted strings and identifiers */
+	private const SkipQuoted = '(?:\'[^\']*+\'|"[^"]*+"|`[^`]*+`)(*SKIP)(*FAIL)|';
+
 	protected readonly Conventions $conventions;
 	protected readonly string $delimitedTable;
 
@@ -60,6 +63,7 @@ class SqlBuilder
 	private string $conditionScope = '';
 	private readonly Driver $driver;
 	private readonly IStructure $structure;
+	private readonly ?EntityMapping $entityMapping;
 
 	/** @var array<string, int> table fullName => exists */
 	private array $cacheTableList = [];
@@ -75,6 +79,7 @@ class SqlBuilder
 		$this->driver = $explorer->getConnection()->getDriver();
 		$this->conventions = $explorer->getConventions();
 		$this->structure = $explorer->getStructure();
+		$this->entityMapping = $explorer->getEntityMapping();
 		$tableNameParts = explode('.', $tableName);
 		$this->delimitedTable = implode('.', array_map($this->driver->delimite(...), $tableNameParts));
 		$this->checkUniqueTableName(end($tableNameParts), $tableName);
@@ -95,10 +100,11 @@ class SqlBuilder
 
 	public function buildUpdateQuery(): string
 	{
+		$this->checkNotGrouped();
 		$query = "UPDATE {$this->delimitedTable} SET ?set" . $this->tryDelimite($this->buildConditions());
 
 		if ($this->order !== []) {
-			$query .= ' ORDER BY ' . implode(', ', $this->order);
+			$query .= $this->tryDelimite(' ORDER BY ' . implode(', ', $this->order));
 		}
 
 		if ($this->limit !== null || $this->offset) {
@@ -111,12 +117,25 @@ class SqlBuilder
 
 	public function buildDeleteQuery(): string
 	{
+		$this->checkNotGrouped();
 		$query = "DELETE FROM {$this->delimitedTable}" . $this->tryDelimite($this->buildConditions());
-		if ($this->limit !== null || $this->offset) {
+		if ($this->limit !== null || $this->offset) { // the order does not matter without a limit
+			$query .= $this->order ? $this->tryDelimite(' ORDER BY ' . implode(', ', $this->order)) : '';
 			$this->driver->applyLimit($query, $this->limit, $this->offset);
 		}
 
 		return $query;
+	}
+
+
+	/**
+	 * UPDATE and DELETE do not know groups, leaving them out would affect more rows.
+	 */
+	private function checkNotGrouped(): void
+	{
+		if ($this->group !== '' || $this->having !== '') {
+			throw new Nette\InvalidStateException('Selection with GROUP BY or HAVING cannot be updated or deleted.');
+		}
 	}
 
 
@@ -130,6 +149,7 @@ class SqlBuilder
 			'delimitedTable' => $this->delimitedTable,
 			'queryCondition' => $this->buildConditions(),
 			'queryEnd' => $this->buildQueryEnd(),
+			'joinCondition' => $this->joinCondition,
 			$this->aliases,
 			$this->limit, $this->offset,
 		];
@@ -245,6 +265,22 @@ class SqlBuilder
 	}
 
 
+	/** @return list<mixed> */
+	public function getUpdateParameters(): array
+	{
+		return array_values([...$this->parameters['where'], ...$this->parameters['order']]);
+	}
+
+
+	/** @return list<mixed> */
+	public function getDeleteParameters(): array
+	{
+		return $this->limit !== null || $this->offset
+			? $this->getUpdateParameters()
+			: array_values($this->parameters['where']);
+	}
+
+
 	/**
 	 * Copies WHERE conditions and aliases from another builder.
 	 */
@@ -285,7 +321,7 @@ class SqlBuilder
 	 */
 	public function addSelect(string $columns, mixed ...$params): void
 	{
-		$this->select[] = $columns;
+		$this->select[] = $this->addPlaceholder($columns, $params);
 		$this->parameters['select'] = [...$this->parameters['select'], ...$params];
 	}
 
@@ -366,28 +402,27 @@ class SqlBuilder
 			return false;
 		}
 
-		$this->conditions[$hash] = $condition;
+		$source = $condition;
+		$accepted = []; // joined to the others at the end, a refused condition must leave nothing in the query
 		$placeholderCount = substr_count($condition, '?');
 		if ($placeholderCount > 1 && count($params) === 1 && is_array($params[0])) {
 			$params = $params[0];
 		}
 
-		$condition = trim($condition);
-		if ($placeholderCount === 0 && count($params) === 1) {
-			$condition .= ' ?';
-		} elseif ($placeholderCount !== count($params)) {
+		$condition = $this->addPlaceholder(trim($condition), $params);
+		if (substr_count($condition, '?') !== count($params)) {
 			throw new Nette\InvalidArgumentException('Argument count does not match placeholder count.');
 		}
 
 		$replace = null;
-		$placeholderNum = 0;
+		$offset = 0; // where to look for the next placeholder
+		$params = array_reverse($params); // taking from the end is faster
 		while (count($params)) {
-			$arg = array_shift($params);
+			$arg = array_pop($params);
 			preg_match(
 				'#
-				(?:.*?\?.*?){' . $placeholderNum . '}
 				(
-					(
+					((?:
 						(?:
 							&|\||^|~|\+|-|\*|/|%|\(|,|<|>|=
 							|
@@ -395,13 +430,14 @@ class SqlBuilder
 							(?:REGEXP|ALL|AND|ANY|BETWEEN|EXISTS|IN|[IR]?LIKE|OR|NOT|SOME|INTERVAL)
 						)
 						\s*
-					)?
+					)?)
 					(?:\(\?\)|\?)
 				)
 				#xs',
 				$condition,
 				$match,
 				PREG_OFFSET_CAPTURE,
+				$offset,
 			) ?: throw new Nette\ShouldNotHappenException;
 			$hasOperator = ($match[1][0] === '?' && $match[1][1] === 0) || !empty($match[2][0]);
 
@@ -449,50 +485,47 @@ class SqlBuilder
 						. (!$subSelectPlaceholderCount && count($clone->getSqlBuilder()->getParameters()) === 1 ? ' ?' : '')
 						. ')';
 					if (count($clone->getSqlBuilder()->getParameters())) {
-						array_unshift($params, ...$clone->getSqlBuilder()->getParameters());
+						array_push($params, ...array_reverse($clone->getSqlBuilder()->getParameters()));
 					}
 				}
 
 				if ($arg !== null) {
 					if (!$arg) {
-						$hasBrackets = str_contains($condition, '(');
-						$hasOperators = preg_match('#AND|OR#', $condition);
-						$hasNot = str_contains($condition, 'NOT');
-						$hasPrefixNot = str_contains($match[2][0], 'NOT');
-						if (!$hasBrackets && ($hasOperators || ($hasNot && !$hasPrefixNot))) {
-							throw new Nette\InvalidArgumentException('Possible SQL query corruption. Add parentheses around operators.');
-						}
-
-						$replace = $hasPrefixNot
-							? 'IS NULL OR TRUE'
-							: 'IS NULL AND FALSE';
+						$replace = str_contains($match[2][0], 'NOT')
+							? 'IS NULL IS NOT NULL' // always true, binds tighter than AND, OR and NOT
+							: 'IS NULL IS NULL'; // always false
 						$arg = null;
 					} else {
 						$replace = $match[2][0] . '(?)';
-						$conditionsParameters[] = $arg;
+						$accepted[] = $arg;
 					}
 				}
 			} elseif ($arg instanceof SqlLiteral) {
-				$conditionsParameters[] = $arg;
+				$accepted[] = $arg;
 			} else {
 				if (!$hasOperator) {
 					$replace = '= ?';
+				} elseif (trim($match[2][0]) === 'NOT' && preg_match('#[\w\]`")]\s*$#D', substr($condition, 0, $match[1][1]))) { // column NOT ?
+					$replace = '!= ?';
 				}
 
-				$conditionsParameters[] = $arg;
+				$accepted[] = $arg;
 			}
 
 			if ($replace) {
-				$condition = substr_replace($condition, $replace, $match[1][1] ?? 0, strlen($match[1][0]));
+				$condition = substr_replace($condition, $replace, $match[1][1], strlen($match[1][0]));
 				$replace = null;
 			}
 
+			$offset = $match[1][1];
 			if ($arg !== null) {
-				$placeholderNum++;
+				$offset = strpos($condition, '?', $offset) + 1;
 			}
 		}
 
+		$this->conditions[$hash] = $source;
 		$conditions[] = $condition;
+		array_push($conditionsParameters, ...$accepted);
 		return true;
 	}
 
@@ -544,7 +577,7 @@ class SqlBuilder
 	 */
 	public function addOrder(string $columns, mixed ...$params): void
 	{
-		$this->order[] = $columns;
+		$this->order[] = $this->addPlaceholder($columns, $params);
 		$this->parameters['order'] = [...$this->parameters['order'], ...$params];
 	}
 
@@ -594,7 +627,7 @@ class SqlBuilder
 	 */
 	public function setGroup(string $columns, mixed ...$params): void
 	{
-		$this->group = $columns;
+		$this->group = $this->addPlaceholder($columns, $params);
 		$this->parameters['group'] = $params;
 	}
 
@@ -607,7 +640,7 @@ class SqlBuilder
 
 	public function setHaving(string $having, mixed ...$params): void
 	{
-		$this->having = $having;
+		$this->having = $this->addPlaceholder($having, $params);
 		$this->parameters['having'] = $params;
 	}
 
@@ -615,6 +648,25 @@ class SqlBuilder
 	public function getHaving(): string
 	{
 		return $this->having;
+	}
+
+
+	/**
+	 * Adds a placeholder for a parameter without one, it would become part of the SQL.
+	 * @param  mixed[]  $params
+	 */
+	private function addPlaceholder(string $sql, array $params): string
+	{
+		$placeholder = '#' . self::SkipQuoted . '(?:/\*.*?(?:\*/|\z)|--[^\n]*+)(*SKIP)(*FAIL)|\?#s';
+		if ($params && !preg_match($placeholder, $sql)) {
+			$sql .= ' ?';
+		}
+
+		if (count($params) > preg_match_all($placeholder, $sql)) {
+			throw new Nette\InvalidArgumentException('Argument count does not match placeholder count.');
+		}
+
+		return $sql;
 	}
 
 
@@ -931,15 +983,36 @@ class SqlBuilder
 
 
 	/**
-	 * Delimits lowercase identifiers in a SQL fragment while leaving uppercase keywords untouched.
+	 * Delimits lowercase identifiers in a SQL fragment while leaving uppercase keywords and anything quoted untouched.
+	 * A quote escaped with a backslash (\') is not recognized.
 	 */
 	protected function tryDelimite(string $s): string
 	{
+		if (!$this->entityMapping) {
+			return preg_replace_callback(
+				'#' . self::SkipQuoted . '(?<=[^\w`"\[?:]|^)[a-z_][a-z0-9_]*(?=[^\w`"(\]]|$)#Di',
+				fn(array $m): string => strtoupper($m[0]) === $m[0]
+					? $m[0]
+					: $this->driver->delimite($m[0]),
+				$s,
+			);
+		}
+
 		return preg_replace_callback(
-			'#(?<=[^\w`"\[?:]|^)[a-z_][a-z0-9_]*(?=[^\w`"(\]]|$)#Di',
-			fn(array $m): string => strtoupper($m[0]) === $m[0]
-				? $m[0]
-				: $this->driver->delimite($m[0]),
+			'#' . self::SkipQuoted . '(?<=[^\w`"\[?:]|^)[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*(?=[^\w`"(\]]|$)#Di',
+			function (array $m): string {
+				$parts = explode('.', $m[0]);
+				$last = count($parts) - 1;
+				foreach ($parts as $i => &$part) {
+					if (strtoupper($part) !== $part) {
+						if ($i === $last) {
+							$part = $this->entityMapping->getColumnName($part);
+						}
+						$part = $this->driver->delimite($part);
+					}
+				}
+				return implode('.', $parts);
+			},
 			$s,
 		);
 	}
@@ -974,15 +1047,15 @@ class SqlBuilder
 	{
 		foreach ($parameters as $key => &$parameter) {
 			if ($parameter instanceof Selection) {
-				$parameter = $this->getConditionHash($parameter->getSql(), $parameter->getSqlBuilder()->getParameters());
+				$parameter = [$this->getConditionHash($parameter->getSql(), $parameter->getSqlBuilder()->getParameters())];
 			} elseif ($parameter instanceof SqlLiteral) {
-				$parameter = $this->getConditionHash($parameter->getSql(), $parameter->getParameters());
+				$parameter = [$this->getConditionHash($parameter->getSql(), $parameter->getParameters())];
 			} elseif ($parameter instanceof \Stringable) {
 				$parameter = $parameter->__toString();
 			} elseif (is_array($parameter)) {
-				$parameter = $this->getConditionHash((string) $key, $parameter);
+				$parameter = [$this->getConditionHash((string) $key, $parameter)]; // array differs from a string equal to the hash
 			} elseif ($parameter instanceof \Traversable) {
-				$parameter = $this->getConditionHash((string) $key, iterator_to_array($parameter));
+				$parameter = [$this->getConditionHash((string) $key, iterator_to_array($parameter))];
 			}
 		}
 

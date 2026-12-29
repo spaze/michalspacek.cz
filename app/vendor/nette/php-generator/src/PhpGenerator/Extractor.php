@@ -262,7 +262,7 @@ final class Extractor
 			$node::TYPE_CONSTANT => PhpNamespace::NameConstant,
 		][$node->type];
 		foreach ($node->uses as $use) {
-			$namespace->addUse($use->name->toString(), $use->alias?->toString(), $of);
+			$namespace->addUse('\\' . $use->name->toString(), $use->alias?->toString(), $of);
 		}
 	}
 
@@ -276,15 +276,15 @@ final class Extractor
 			$class->setAbstract($node->isAbstract());
 			$class->setReadOnly($node->isReadonly());
 			if ($node->extends) {
-				$class->setExtends($node->extends->toString());
+				$class->setExtends($this->toClassName($node->extends));
 			}
 			foreach ($node->implements as $item) {
-				$class->addImplement($item->toString());
+				$class->addImplement($this->toClassName($item));
 			}
 		} elseif ($node instanceof Node\Stmt\Interface_) {
 			$class = $phpFile->addInterface($node->namespacedName->toString());
 			foreach ($node->extends as $item) {
-				$class->addExtend($item->toString());
+				$class->addExtend($this->toClassName($item));
 			}
 		} elseif ($node instanceof Node\Stmt\Trait_) {
 			$class = $phpFile->addTrait($node->namespacedName->toString());
@@ -293,7 +293,7 @@ final class Extractor
 			$class = $phpFile->addEnum($node->namespacedName->toString());
 			$class->setType($node->scalarType?->toString());
 			foreach ($node->implements as $item) {
-				$class->addImplement($item->toString());
+				$class->addImplement($this->toClassName($item));
 			}
 		} else {
 			throw new Nette\ShouldNotHappenException;
@@ -323,7 +323,7 @@ final class Extractor
 	private function addTraitToClass(ClassLike $class, Node\Stmt\TraitUse $node): void
 	{
 		foreach ($node->traits as $item) {
-			$trait = $class->addTrait($item->toString());
+			$trait = $class->addTrait($this->toClassName($item));
 		}
 		assert($trait instanceof TraitUse);
 
@@ -555,6 +555,13 @@ final class Extractor
 			(bool) ($flags & Modifiers::PRIVATE_SET) => Visibility::Private,
 			default => null,
 		};
+	}
+
+
+	private function toClassName(Node\Name $node): string
+	{
+		$name = $node->toString();
+		return Helpers::isKeyword($name) ? $node->toCodeString() : $name;
 	}
 
 

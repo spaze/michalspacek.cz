@@ -8,14 +8,15 @@
 namespace Latte\Essential;
 
 use Latte\{CompileException, ContentType, Engine, Feature, Helpers};
-use Latte\Compiler\{Node, NodeTraverser};
-use Latte\Compiler\Nodes\Html\{ElementNode, ExpressionAttributeNode};
-use Latte\Compiler\Nodes\{Php, PrintNode, TemplateNode, TextNode};
+use Latte\Compiler\{Node, NodeHelpers, NodeTraverser};
+use Latte\Compiler\Nodes\{FragmentNode, Php, PrintNode, TemplateNode, TextNode};
+use Latte\Compiler\Nodes\Html\{AttributeNode, ElementNode, ExpressionAttributeNode};
 use Latte\Compiler\Nodes\Php\Expression;
 use Latte\Compiler\Nodes\Php\Expression\VariableNode;
+use Latte\Essential\Nodes\NAttrNode;
 use Latte\Runtime\HtmlHelpers;
 use function is_string;
-use const PHP_VERSION_ID;
+use const ENT_HTML5, ENT_QUOTES, PHP_VERSION_ID;
 
 
 /**
@@ -107,6 +108,39 @@ final readonly class Passes
 
 
 	/**
+	 * Forbids a second attribute type in <script>: browsers use the first one, which may differ from the one
+	 * the content is escaped by.
+	 */
+	public function scriptTypePass(TemplateNode $node): void
+	{
+		if ($node->contentType !== ContentType::Html) {
+			return;
+		}
+
+		$isType = fn(Node $node): bool => strtolower(match (true) {
+			$node instanceof AttributeNode => NodeHelpers::toText($node->name) ?? '',
+			$node instanceof ExpressionAttributeNode => $node->name,
+			default => '',
+		}) === 'type';
+
+		foreach (NodeHelpers::find($node, ElementNode::class) as $elem) {
+			if (!$elem->is('script') || $elem->getAttribute('type') === null) {
+				continue;
+			}
+
+			$types = NodeHelpers::find($elem->attributes, $isType);
+			if (isset($types[1])) {
+				throw new CompileException('Attribute type is used multiple times in <script>.', $types[1]->position);
+			}
+
+			foreach (NodeHelpers::find($elem->attributes, NAttrNode::class) as $attr) {
+				$attr->usedNames[] = 'type';
+			}
+		}
+	}
+
+
+	/**
 	 * Validates and secures potentially dangerous URLs attributes in HTML elements.
 	 */
 	public function checkUrlsPass(TemplateNode $node): void
@@ -120,13 +154,54 @@ final readonly class Passes
 			if ($node instanceof ElementNode) {
 				$elem = $node;
 
-			} elseif ($node instanceof ExpressionAttributeNode
-				&& $elem && HtmlHelpers::isUrlAttribute($elem->name, $node->name)
-				&& !$node->modifier->removeFilter('nocheck') && !$node->modifier->removeFilter('noCheck')
-				&& !$node->modifier->hasFilter('datastream') && !$node->modifier->hasFilter('dataStream')
+			} elseif ($node instanceof ExpressionAttributeNode) {
+				if ($elem && HtmlHelpers::isUrlAttribute($elem->name, $node->name)) {
+					self::addUrlCheck($node->modifier);
+				}
+
+			} elseif ($node instanceof AttributeNode
+				&& $elem && $node->value && $node->name instanceof TextNode
+				&& HtmlHelpers::isUrlAttribute($elem->name, $node->name->content)
 			) {
-				$node->modifier->filters[] = new Php\FilterNode(new Php\IdentifierNode('checkUrl'), nullsafe: true); // null drops the attribute
+				self::checkUrlScheme($node->value);
 			}
 		});
+	}
+
+
+	/**
+	 * Adds the check to all prints that can form the scheme of a URL composed of several parts.
+	 * Returns true if the scheme cannot continue behind the node.
+	 */
+	private static function checkUrlScheme(Node $node, bool $ended = false): bool
+	{
+		if ($node instanceof TextNode) {
+			$text = html_entity_decode($node->content, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+			return $ended || preg_match('~[^a-z0-9+.\x00-\x20-]~i', $text); // browsers skip control characters
+
+		} elseif ($node instanceof PrintNode) {
+			self::addUrlCheck($node->modifier, $ended);
+			return $ended;
+		}
+
+		foreach ($node as $child) {
+			$res = self::checkUrlScheme($child, $ended);
+			if ($node instanceof FragmentNode) { // content of a {tag} may not be printed
+				$ended = $res;
+			}
+		}
+
+		return $ended;
+	}
+
+
+	private static function addUrlCheck(Php\ModifierNode $modifier, bool $ended = false): void
+	{
+		if (
+			!$modifier->removeFilter('nocheck') && !$modifier->removeFilter('noCheck') && !$ended
+			&& !$modifier->hasFilter('datastream') && !$modifier->hasFilter('dataStream')
+		) {
+			$modifier->filters[] = new Php\FilterNode(new Php\IdentifierNode('checkUrl'), nullsafe: true); // null drops the attribute
+		}
 	}
 }

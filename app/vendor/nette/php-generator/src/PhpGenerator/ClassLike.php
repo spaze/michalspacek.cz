@@ -19,17 +19,23 @@ abstract class ClassLike
 	use Traits\CommentAware;
 	use Traits\AttributeAware;
 
+	#[\Deprecated('Use Visibility::Public', since: '4.0.10')]
+	public const VisibilityPublic = Visibility::Public;
+
 	#[\Deprecated('Use Visibility::Public', since: '4.0.1')]
-	public const VisibilityPublic = Visibility::Public,
-		VISIBILITY_PUBLIC = Visibility::Public;
+	public const VISIBILITY_PUBLIC = Visibility::Public;
+
+	#[\Deprecated('Use Visibility::Protected', since: '4.0.10')]
+	public const VisibilityProtected = Visibility::Protected;
 
 	#[\Deprecated('Use Visibility::Protected', since: '4.0.1')]
-	public const VisibilityProtected = Visibility::Protected,
-		VISIBILITY_PROTECTED = Visibility::Protected;
+	public const VISIBILITY_PROTECTED = Visibility::Protected;
+
+	#[\Deprecated('Use Visibility::Private', since: '4.0.10')]
+	public const VisibilityPrivate = Visibility::Private;
 
 	#[\Deprecated('Use Visibility::Private', since: '4.0.1')]
-	public const VisibilityPrivate = Visibility::Private,
-		VISIBILITY_PRIVATE = Visibility::Private;
+	public const VISIBILITY_PRIVATE = Visibility::Private;
 
 	private ?PhpNamespace $namespace;
 	private ?string $name;
@@ -104,7 +110,7 @@ abstract class ClassLike
 
 	public function setName(?string $name): static
 	{
-		if ($name !== null && (!Helpers::isIdentifier($name) || isset(Helpers::Keywords[strtolower($name)]))) {
+		if ($name !== null && (!Helpers::isIdentifier($name) || Helpers::isKeyword($name))) {
 			throw new Nette\InvalidArgumentException("Value '$name' is not valid class name.");
 		}
 
@@ -158,7 +164,7 @@ abstract class ClassLike
 	protected function validateNames(array $names): void
 	{
 		foreach ($names as $name) {
-			if (!Helpers::isNamespaceIdentifier($name, allowLeadingSlash: true)) {
+			if (!Helpers::isNamespaceIdentifier($name, allowLeadingSlash: true) || Helpers::isKeyword($name)) {
 				throw new Nette\InvalidArgumentException("Value '$name' is not valid class name.");
 			}
 		}

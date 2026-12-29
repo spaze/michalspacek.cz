@@ -143,31 +143,32 @@ class SqliteDriver implements Nette\Database\Driver
 
 	public function getColumns(string $table): array
 	{
-		$createSql = $this->connection->query(<<<'X'
-			SELECT sql
-			FROM sqlite_master
-			WHERE type = 'table' AND name = ?
-			UNION ALL
-			SELECT sql
-			FROM sqlite_temp_master
-			WHERE type = 'table' AND name = ?
-			X, $table, $table)->fetch();
-
 		$columns = [];
-		$rows = $this->connection->query('PRAGMA table_info(?name)', $table);
-		while ($row = $rows->fetch()) {
-			$column = $row['name'];
-			$q = preg_quote($column, '/');
-			$pattern = "/(\"$q\"|`$q`|\\[$q]|\\b$q)\\s+[^,]+\\s+PRIMARY\\s+KEY\\s+AUTOINCREMENT/Ui";
-			$typeInfo = Nette\Database\Helpers::parseColumnType($row['type']);
+		$pragma = version_compare($this->connection->getPdo()->getAttribute(\PDO::ATTR_SERVER_VERSION), '3.26', '>=')
+			? 'table_xinfo' // lists generated columns too
+			: 'table_info';
+		$rows = $this->connection->query("PRAGMA $pragma(?name)", $table)->fetchAll();
+
+		// a primary key without an index of its own is an alias of rowid, which the database fills in
+		$indexes = $this->connection->query('PRAGMA index_list(?name)', $table)->fetchAll();
+		$rowid = !array_filter($indexes, fn($index) => ($index['origin'] ?? null) === 'pk');
+
+		foreach ($rows as $row) {
+			if (($row['hidden'] ?? 0) === 1) { // hidden column of a virtual table
+				continue;
+			}
+
+			$type = preg_replace('# GENERATED ALWAYS$#iD', '', $row['type']); // older SQLite counts it to the type
+			$typeInfo = Nette\Database\Helpers::parseColumnType($type);
 			$columns[] = [
-				'name' => $column,
+				'name' => $row['name'],
 				'table' => $table,
 				'nativetype' => strtoupper($typeInfo['type'] ?? 'BLOB'),
 				'size' => $typeInfo['size'],
+				'scale' => $typeInfo['scale'],
 				'nullable' => $row['notnull'] === 0,
 				'default' => $row['dflt_value'],
-				'autoincrement' => $createSql && preg_match($pattern, $createSql['sql']),
+				'autoincrement' => $rowid && $row['pk'] > 0,
 				'primary' => $row['pk'] > 0,
 				'comment' => null,
 				'vendor' => (array) $row,
@@ -221,6 +222,11 @@ class SqliteDriver implements Nette\Database\Driver
 		$keys = [];
 		$rows = $this->connection->query('PRAGMA foreign_key_list(?name)', $table);
 		while ($row = $rows->fetch()) {
+			if ($row['to'] === null) { // omitted columns mean the primary key
+				$primary = array_column(array_column($this->getColumns($row['table']), 'vendor'), 'name', 'pk');
+				$row['to'] = $primary[$row['seq'] + 1] ?? null;
+			}
+
 			$keys[] = [
 				'name' => (string) $row['id'], // SQLite does not expose FK names via PRAGMA, synthetic id is used
 				'local' => (string) $row['from'],

@@ -22,7 +22,10 @@ class Literal
 	 */
 	public static function new(string $class, array $args = []): self
 	{
-		if (!Helpers::isNamespaceIdentifier($class, allowLeadingSlash: true)) {
+		if (
+			!Helpers::isNamespaceIdentifier($class, allowLeadingSlash: true)
+			|| (Helpers::isKeyword($class) && !Nette\Utils\Validators::isClassKeyword($class))
+		) {
 			throw new Nette\InvalidArgumentException("Value '$class' is not valid class name.");
 		}
 

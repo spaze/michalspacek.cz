@@ -8,7 +8,7 @@
 namespace Nette\Database\Table;
 
 use Nette;
-use function array_key_exists, is_array, is_string;
+use function array_key_exists, is_array, is_scalar, is_string, sprintf;
 
 
 /**
@@ -19,6 +19,10 @@ use function array_key_exists, is_array, is_string;
 class ActiveRow implements \IteratorAggregate, IRow
 {
 	private bool $dataRefreshed = false;
+	private readonly ?Nette\Database\EntityMapping $entityMapping;
+
+	/** @var ?Selection<ActiveRow> fetches the rest of a row that holds only its primary key; setTable() does not replace it */
+	private ?Selection $deferredFetch = null;
 
 
 	public function __construct(
@@ -27,6 +31,17 @@ class ActiveRow implements \IteratorAggregate, IRow
 		/** @var Selection<ActiveRow> */
 		private Selection $table,
 	) {
+		$this->entityMapping = $table->getExplorer()->getEntityMapping();
+	}
+
+
+	/**
+	 * Marks the row as holding only its primary key; the other columns are fetched on first access.
+	 * @internal
+	 */
+	public function deferFetch(): void
+	{
+		$this->deferredFetch = $this->table;
 	}
 
 
@@ -66,12 +81,22 @@ class ActiveRow implements \IteratorAggregate, IRow
 	public function toArray(): array
 	{
 		$this->accessColumn(null);
-		return $this->data;
+		if (!$this->entityMapping) {
+			return $this->data;
+		}
+		$result = [];
+		foreach ($this->data as $key => $value) {
+			$result[$this->entityMapping->getPropertyName($key)] = $value;
+		}
+		return $result;
 	}
 
 
 	/**
 	 * Returns primary key value, or an array of values for composite primary keys.
+	 * Composite key arrays are keyed by database column names (unlike toArray(),
+	 * which uses property names) so the result can be passed directly to
+	 * Selection::wherePrimary().
 	 */
 	public function getPrimary(bool $throw = true): mixed
 	{
@@ -155,9 +180,11 @@ class ActiveRow implements \IteratorAggregate, IRow
 	 */
 	public function update(iterable $data): bool
 	{
-		if ($data instanceof \Traversable) {
-			$data = iterator_to_array($data);
+		if ($this->deferredFetch) {
+			$this->completeData();
 		}
+
+		$data = iterator_to_array($data);
 
 		$primary = $this->getPrimary();
 		if (!is_array($primary)) {
@@ -168,7 +195,10 @@ class ActiveRow implements \IteratorAggregate, IRow
 			->wherePrimary($primary);
 
 		if ($selection->update($data)) {
-			if ($tmp = array_intersect_key($data, $primary)) {
+			$columnData = $this->entityMapping
+				? Nette\Database\Helpers::translateColumns($data, $this->entityMapping)
+				: $data;
+			if ($tmp = array_intersect_key($columnData, $primary)) {
 				$selection = $this->table->createSelectionInstance()
 					->wherePrimary($tmp + $primary);
 			}
@@ -204,14 +234,66 @@ class ActiveRow implements \IteratorAggregate, IRow
 	}
 
 
+	/********************* typed column access for property hooks ****************d*g**/
+
+
+	/**
+	 * Returns a column value; intended for get-hook bodies of row subclasses:
+	 * `public string $title { get => $this->column('title'); }`. The hook must not
+	 * touch its backing value, so the property stays virtual and thus read-only.
+	 * Reads flow through the same column-access tracking as magic access, so
+	 * SELECT narrowing and refetching keep working.
+	 */
+	protected function column(string $name): mixed
+	{
+		if ($this->accessColumn($name)) {
+			return $this->data[$name];
+		}
+
+		$this->removeAccessColumn($name);
+		$hint = Nette\Utils\Helpers::getSuggestion(array_keys($this->data), $name);
+		throw new Nette\MemberAccessException("Cannot read an undeclared column '$name'" . ($hint ? ", did you mean '$hint'?" : '.'));
+	}
+
+
+	/**
+	 * Returns a column value converted to a backed enum; intended for get-hook bodies:
+	 * `public ?Status $status { get => $this->enum(Status::class, 'status'); }`.
+	 * NULL stays NULL; a value outside the enum reports the table and column.
+	 * @template T of \BackedEnum
+	 * @param  class-string<T>  $class
+	 * @return ?T
+	 */
+	protected function enum(string $class, string $name): ?\BackedEnum
+	{
+		$value = $this->column($name);
+		if ($value === null || $value instanceof $class) {
+			return $value;
+		}
+
+		try {
+			$case = $class::tryFrom($value);
+		} catch (\TypeError) { // the enum is backed by the other type
+			$case = null;
+		}
+
+		return $case ?? throw new Nette\InvalidStateException(sprintf(
+			"Cannot convert value %s of column '%s.%s' to enum %s.",
+			is_scalar($value) ? var_export($value, return: true) : get_debug_type($value),
+			$this->table->getName(),
+			$name,
+			$class,
+		));
+	}
+
+
 	/********************* interface IteratorAggregate ****************d*g**/
 
 
 	/** @return \ArrayIterator<string, mixed> */
 	public function getIterator(): \Iterator
 	{
-		$this->accessColumn(null);
-		return new \ArrayIterator($this->data);
+		return new \ArrayIterator($this->toArray());
 	}
 
 
@@ -255,8 +337,10 @@ class ActiveRow implements \IteratorAggregate, IRow
 	 */
 	public function &__get(string $key): mixed
 	{
-		if ($this->accessColumn($key)) {
-			return $this->data[$key];
+		$column = $this->entityMapping?->getColumnName($key) ?? $key;
+
+		if ($this->accessColumn($column)) {
+			return $this->data[$column];
 		}
 
 		$referenced = $this->table->getReferencedTable($this, $key);
@@ -265,16 +349,21 @@ class ActiveRow implements \IteratorAggregate, IRow
 			return $referenced;
 		}
 
-		$this->removeAccessColumn($key);
-		$hint = Nette\Utils\Helpers::getSuggestion(array_keys($this->data), $key);
+		$this->removeAccessColumn($column);
+		$available = $this->entityMapping
+			? array_map(fn(string $col) => $this->entityMapping->getPropertyName($col), array_keys($this->data))
+			: array_keys($this->data);
+		$hint = Nette\Utils\Helpers::getSuggestion($available, $key);
 		throw new Nette\MemberAccessException("Cannot read an undeclared column '$key'" . ($hint ? ", did you mean '$hint'?" : '.'));
 	}
 
 
 	public function __isset(string $key): bool
 	{
-		if ($this->accessColumn($key)) {
-			return isset($this->data[$key]);
+		$column = $this->entityMapping?->getColumnName($key) ?? $key;
+
+		if ($this->accessColumn($column)) {
+			return isset($this->data[$column]);
 		}
 
 		$referenced = $this->table->getReferencedTable($this, $key);
@@ -283,7 +372,7 @@ class ActiveRow implements \IteratorAggregate, IRow
 			return (bool) $referenced;
 		}
 
-		$this->removeAccessColumn($key);
+		$this->removeAccessColumn($column);
 		return false;
 	}
 
@@ -297,6 +386,10 @@ class ActiveRow implements \IteratorAggregate, IRow
 	/** @internal */
 	public function accessColumn(?string $key, bool $selectColumn = true): bool
 	{
+		if ($this->deferredFetch && ($key === null || !array_key_exists($key, $this->data))) {
+			$this->completeData();
+		}
+
 		if ($this->table->accessColumn($key, $selectColumn) && !$this->dataRefreshed) {
 			if (!isset($this->table[$this->getSignature()])) {
 				throw new Nette\InvalidStateException("Database refetch failed; row with signature '{$this->getSignature()}' does not exist!");
@@ -307,12 +400,35 @@ class ActiveRow implements \IteratorAggregate, IRow
 		}
 
 		$key ??= '';
-		return isset($this->data[$key]) || array_key_exists($key, $this->data);
+		$exists = isset($this->data[$key]) || array_key_exists($key, $this->data);
+		if (!$exists) {
+			$this->removeAccessColumn($key); // must not get to the next SELECT
+		}
+
+		return $exists;
 	}
 
 
 	protected function removeAccessColumn(string $key): void
 	{
 		$this->table->removeAccessColumn($key);
+	}
+
+
+	/**
+	 * Loads the full row by primary key. Used by rows returned from insert(), which initially
+	 * hold only the primary key, to fetch the remaining columns on first access.
+	 */
+	private function completeData(): void
+	{
+		$signature = $this->getSignature();
+		$full = $this->deferredFetch[$signature]
+			?? throw new Nette\InvalidStateException("Database refetch failed; row with signature '$signature' does not exist!");
+		$this->data = $full->data;
+
+		// become the canonical row of the selection, so later table-level operations (e.g. referenced-table
+		// resolution after update()) see this instance and its data instead of the just-fetched duplicate
+		$this->table[$signature] = $this;
+		$this->deferredFetch = null;
 	}
 }
