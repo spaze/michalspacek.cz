@@ -86,13 +86,10 @@ final class PhpNamespace
 	 */
 	public function addUse(string $name, ?string $alias = null, string $of = self::NameNormal): static
 	{
-		if (
-			!Helpers::isNamespaceIdentifier($name, allowLeadingSlash: true)
-			|| (Helpers::isIdentifier($name) && isset(Helpers::Keywords[strtolower($name)]))
-		) {
+		if (!Helpers::isNamespaceIdentifier($name, allowLeadingSlash: true) || Helpers::isKeyword($name, $of)) {
 			throw new Nette\InvalidArgumentException("Value '$name' is not valid class/function/constant name.");
 
-		} elseif ($alias && (!Helpers::isIdentifier($alias) || isset(Helpers::Keywords[strtolower($alias)]))) {
+		} elseif ($alias && (!Helpers::isIdentifier($alias) || Helpers::isKeyword($alias, $of))) {
 			throw new Nette\InvalidArgumentException("Value '$alias' is not valid alias.");
 		}
 
@@ -178,10 +175,10 @@ final class PhpNamespace
 	 */
 	public function resolveName(string $name, string $of = self::NameNormal): string
 	{
-		if (isset(Helpers::Keywords[strtolower($name)]) || $name === '') {
-			return $name;
-		} elseif ($name[0] === '\\') {
+		if ($name === '' || $name[0] === '\\') {
 			return substr($name, 1);
+		} elseif (Helpers::isKeyword($name, $of)) {
+			return $name;
 		}
 
 		$aliases = array_change_key_case($this->aliases[$of]);
@@ -203,7 +200,7 @@ final class PhpNamespace
 	 */
 	public function simplifyType(string $type, string $of = self::NameNormal): string
 	{
-		return preg_replace_callback('~[\w\x7f-\xff\\\]+~', fn($m) => $this->simplifyName($m[0], $of), $type);
+		return preg_replace_callback('~[\w\x80-\xff\\\]+~', fn($m) => $this->simplifyName($m[0], $of), $type);
 	}
 
 
@@ -218,7 +215,16 @@ final class PhpNamespace
 		}
 
 		$name = ltrim($name, '\\');
+		$res = $this->shortenName($name, $of);
+		return Helpers::isKeyword($res, $of) || stripos($res, 'namespace\\') === 0 // refers to the current namespace
+			? '\\' . $name
+			: $res;
+	}
 
+
+	/** @param  self::Name*  $of */
+	private function shortenName(string $name, string $of): string
+	{
 		if ($of !== self::NameNormal) {
 			foreach ($this->aliases[$of] as $alias => $original) {
 				if (strcasecmp($original, $name) === 0) {

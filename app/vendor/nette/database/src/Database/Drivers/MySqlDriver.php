@@ -8,7 +8,8 @@
 namespace Nette\Database\Drivers;
 
 use Nette;
-use function in_array;
+use function in_array, strlen;
+use const PHP_VERSION;
 
 
 /**
@@ -20,6 +21,8 @@ class MySqlDriver implements Nette\Database\Driver
 		ERROR_ACCESS_DENIED = 1045,
 		ERROR_DUPLICATE_ENTRY = 1062,
 		ERROR_DATA_TRUNCATED = 1265;
+
+	private const DefaultCharset = 'utf8mb4';
 
 	private Nette\Database\Connection $connection;
 	private bool $convertBoolean;
@@ -34,8 +37,8 @@ class MySqlDriver implements Nette\Database\Driver
 	public function initialize(Nette\Database\Connection $connection, array $options): void
 	{
 		$this->connection = $connection;
-		$charset = $options['charset'] ?? 'utf8mb4';
-		if ($charset) {
+		$charset = $options['charset'] ?? self::DefaultCharset;
+		if ($charset) { // the charset in DSN selects a different collation and the server may ignore it
 			$connection->query('SET NAMES ?', $charset);
 		}
 
@@ -43,7 +46,35 @@ class MySqlDriver implements Nette\Database\Driver
 			$connection->query('SET sql_mode=?', $options['sqlmode']);
 		}
 
+		$pdo = $connection->getPdo();
+		if ($pdo->quote("'") === "''''") { // PDO always takes a backslash for an escape when looking for placeholders
+			throw new Nette\NotSupportedException("PDO does not work safely in SQL mode NO_BACKSLASH_ESCAPES, set a different one by option 'sqlmode'.");
+		}
+
+		// \x81\ is a single character here, yet PDO puts such a backslash before an apostrophe (CVE-2026-151070)
+		if ($pdo->quote("\x81\\") === "'\x81\\'" && $pdo->quote("\x81'") === "'\x81\\''") {
+			throw new Nette\NotSupportedException('PHP ' . PHP_VERSION . ' does not escape strings safely in charset gb18030, update it or use utf8mb4.');
+		}
+
 		$this->convertBoolean = (bool) ($options['convertBoolean'] ?? $options['supportBooleans'] ?? false);
+	}
+
+
+	/**
+	 * Sets the connection charset in DSN, PDO must escape for the same charset the server parses.
+	 * @param  array<string, mixed>  $options
+	 * @internal
+	 */
+	public static function setDsnCharset(string $dsn, array $options): string
+	{
+		$charset = $options['charset'] ?? self::DefaultCharset;
+		if (!$charset) {
+			return $dsn;
+		}
+
+		$charset = strtolower($charset) === 'utf8mb3' ? 'utf8' : $charset; // PDO does not know utf8mb3
+		$params = preg_replace('#;\s*+charset=[^;]*+#i', '', ';' . substr($dsn, strlen('mysql:')));
+		return "mysql:charset=$charset$params"; // comes first, PDO ignores a key after a malformed one
 	}
 
 
@@ -113,15 +144,13 @@ class MySqlDriver implements Nette\Database\Driver
 
 	public function formatDateInterval(\DateInterval $value): string
 	{
-		return $value->format("'%r%h:%I:%S'");
+		return $value->format($value->f ? "'%r%h:%I:%S.%F'" : "'%r%h:%I:%S'");
 	}
 
 
 	public function formatLike(string $value, int $pos): string
 	{
-		$value = str_replace('\\', '\\\\', $value);
-		$value = addcslashes(substr($this->connection->quote($value), 1, -1), '%_');
-		return ($pos <= 0 ? "'%" : "'") . $value . ($pos >= 0 ? "%'" : "'");
+		return $this->connection->quote(($pos <= 0 ? '%' : '') . addcslashes($value, '%_\\') . ($pos >= 0 ? '%' : ''));
 	}
 
 
@@ -174,6 +203,7 @@ class MySqlDriver implements Nette\Database\Driver
 				'table' => $table,
 				'nativetype' => strtoupper($typeInfo['type'] ?? ''),
 				'size' => $typeInfo['size'],
+				'scale' => $typeInfo['scale'],
 				'nullable' => $row['null'] === 'YES',
 				'default' => $row['default'],
 				'autoincrement' => $row['extra'] === 'auto_increment',
@@ -204,12 +234,14 @@ class MySqlDriver implements Nette\Database\Driver
 				: (string) $row['Column_name'];
 		}
 
-		foreach ($indexes as &$index) {
+		$res = [];
+		foreach ($indexes as $index) {
 			ksort($index['columns']);
 			$index['columns'] = array_values($index['columns']);
+			$res[] = $index;
 		}
 
-		return array_values($indexes);
+		return $res;
 	}
 
 

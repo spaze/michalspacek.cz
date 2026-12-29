@@ -30,6 +30,7 @@ class DatabaseExtension extends Nette\DI\CompilerExtension
 			Expect::structure([
 				'dsn' => Expect::string()->required()->dynamic(),
 				'user' => Expect::string()->nullable()->dynamic(),
+				'username' => Expect::string()->nullable()->dynamic(),
 				'password' => Expect::string()->nullable()->dynamic(),
 				'options' => Expect::array(),
 				'debugger' => Expect::bool(),
@@ -37,6 +38,14 @@ class DatabaseExtension extends Nette\DI\CompilerExtension
 				'reflection' => Expect::string(), // BC
 				'conventions' => Expect::string('discovered'), // Nette\Database\Conventions\DiscoveredConventions
 				'autowired' => Expect::bool(),
+				'mapping' => Expect::structure([
+					'tables' => Expect::anyOf(
+						Expect::string()->transform(fn(string $v) => ['*' => $v]),
+						Expect::arrayOf('string', 'string'),
+					)->default([]),
+					'camelCase' => Expect::bool(false),
+					'except' => Expect::arrayOf('string', 'string'),
+				]),
 			]),
 		)->before(fn($val) => is_array($val) && $val && !array_key_exists('dsn', $val)
 			? $val // a set of named connections; a single connection always has the mandatory 'dsn' key
@@ -77,18 +86,21 @@ class DatabaseExtension extends Nette\DI\CompilerExtension
 		$builder = $this->getContainerBuilder();
 
 		foreach ($config->options as $key => $value) {
-			if (is_string($value) && preg_match('#^PDO::\w+$#D', $value)) {
+			if (is_string($value) && preg_match('#^PDO(\\\\\w+)?::\w+$#Di', $value)) {
 				$config->options[$key] = $value = $this->resolveConstant($value, "$name.options.$key");
 			}
 
-			if (preg_match('#^PDO::\w+$#D', $key)) {
+			if (preg_match('#^PDO(\\\\\w+)?::\w+$#Di', $key)) {
 				unset($config->options[$key]);
 				$config->options[$this->resolveConstant($key, "$name.options")] = $value;
 			}
 		}
 
 		$connection = $builder->addDefinition($this->prefix("$name.connection"))
-			->setCreator(Nette\Database\Connection::class, [$config->dsn, $config->user, $config->password, $config->options])
+			->setCreator(
+				Nette\Database\Connection::class,
+				[$config->dsn, $config->username ?? $config->user, $config->password, $config->options],
+			)
 			->setAutowired($config->autowired);
 
 		$structure = $builder->addDefinition($this->prefix("$name.structure"))
@@ -115,8 +127,15 @@ class DatabaseExtension extends Nette\DI\CompilerExtension
 				->setAutowired($config->autowired)
 			: null;
 
+		$entityMapping = $config->mapping?->tables || $config->mapping?->camelCase || $config->mapping?->except
+			? new Nette\DI\Definitions\Statement(
+				Nette\Database\DefaultEntityMapping::class,
+				[$config->mapping->tables, $config->mapping->camelCase, $config->mapping->except],
+			)
+			: null;
+
 		$builder->addDefinition($this->prefix("$name.explorer"))
-			->setCreator(Nette\Database\Explorer::class, [$connection, $structure, $conventions])
+			->setCreator(Nette\Database\Explorer::class, [$connection, $structure, $conventions, 'entityMapping' => $entityMapping])
 			->setAutowired($config->autowired);
 
 		$builder->addAlias($this->prefix("$name.context"), $this->prefix("$name.explorer"));

@@ -16,8 +16,8 @@ use function extension_loaded;
  */
 class Engine
 {
-	public const Version = '3.1.11';
-	public const VersionId = 30111;
+	public const Version = '3.1.12';
+	public const VersionId = 30112;
 
 	/** @deprecated use Engine::Version */
 	public const
@@ -81,7 +81,7 @@ class Engine
 	 */
 	public function render(string $name, object|array $params = [], ?string $block = null): void
 	{
-		$template = $this->createTemplate($name, Helpers::resolveParams($this, $params));
+		$template = $this->createTemplate($name, Helpers::resolveParams($this, $params, positional: $block !== null));
 		$template->global->coreCaptured = false;
 		$template->render($block);
 	}
@@ -93,7 +93,7 @@ class Engine
 	 */
 	public function renderToString(string $name, object|array $params = [], ?string $block = null): string
 	{
-		$template = $this->createTemplate($name, Helpers::resolveParams($this, $params));
+		$template = $this->createTemplate($name, Helpers::resolveParams($this, $params, positional: $block !== null));
 		$template->global->coreCaptured = true;
 		return $template->capture(fn() => $template->render($block));
 	}

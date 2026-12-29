@@ -11,20 +11,24 @@
 		}
 	],
 	"require": {
-		"php": "8.1 - 8.6",
+		"php": "8.4 - 8.6",
 		"ext-pdo": "*",
-		"nette/caching": "^3.2",
-		"nette/utils": "^4.0"
+		"nette/caching": "^3.4 || ^4.0",
+		"nette/utils": "^4.1"
 	},
 	"require-dev": {
 		"nette/tester": "^2.6",
 		"nette/di": "^3.1",
-		"mockery/mockery": "^1.6@stable",
-		"tracy/tracy": "^2.9",
+		"nette/neon": "^3.4.4 || ^4.0",
+		"mockery/mockery": "^1.6.10@stable",
+		"tracy/tracy": "^2.12",
 		"phpstan/phpstan": "^2.3@stable",
 		"phpstan/extension-installer": "^1.4@stable",
 		"nette/phpstan-rules": "^1.0.5",
 		"jetbrains/phpstorm-attributes": "^1.2"
+	},
+	"conflict": {
+		"tracy/tracy": "<2.12"
 	},
 	"autoload": {
 		"classmap": ["src/"],
@@ -39,7 +43,7 @@
 	},
 	"extra": {
 		"branch-alias": {
-			"dev-master": "3.2-dev"
+			"dev-master": "3.3-dev"
 		}
 	},
 	"config": {

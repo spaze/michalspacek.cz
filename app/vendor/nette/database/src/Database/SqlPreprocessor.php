@@ -33,6 +33,9 @@ class SqlPreprocessor
 		'SET' => self::ModeSet,
 		'WHERE' => self::ModeAnd,
 		'HAVING' => self::ModeAnd,
+		'AND' => self::ModeAnd,
+		'OR' => self::ModeAnd,
+		',' => self::ModeSet,
 		'ORDER BY' => self::ModeOrder,
 		'GROUP BY' => self::ModeOrder,
 	];
@@ -44,6 +47,7 @@ class SqlPreprocessor
 		'DELETE' => 1,
 		'REPLACE' => 1,
 		'EXPLAIN' => 1,
+		'WITH' => 1,
 	];
 
 	private readonly Driver $driver;
@@ -56,8 +60,9 @@ class SqlPreprocessor
 	private int $counter;
 	private bool $useParams;
 
-	/** values|set|and|or|order|list|name */
+	/** values|set|and|or|order|list|name; only for the placeholder right after the command */
 	private ?string $arrayMode;
+	private bool $afterBetween;
 
 
 	public function __construct(
@@ -80,6 +85,7 @@ class SqlPreprocessor
 		$prev = -1;
 		$this->remaining = [];
 		$this->arrayMode = null;
+		$this->afterBetween = false;
 		$this->useParams = $useParams;
 		$res = [];
 
@@ -98,9 +104,12 @@ class SqlPreprocessor
 						~
 							'[^']*+'
 							|"[^"]*+"
-							|\?[a-z]*
-							|^\s*+(?:\(?\s*SELECT|INSERT|UPDATE|DELETE|REPLACE|EXPLAIN)\b
-							|\b(?:SET|WHERE|HAVING|ORDER\ BY|GROUP\ BY|KEY\ UPDATE)(?=\s*$|\s*\?)
+							|`[^`]*+`
+							|-?\?[a-z]*
+							|^(?:\s|/\*.*?\*/|--[^\n]*+)*+\K(?:\(?\s*SELECT|INSERT|UPDATE|DELETE|REPLACE|EXPLAIN|WITH)\b
+							|\b(?:SET|WHERE|HAVING|AND|OR|ORDER\ BY|GROUP\ BY|KEY\ UPDATE)(?=\s*$|\s*\?(?!\s*(?:[-=<>!+*/%|&^]|(?:IS|NOT|IN|LIKE|BETWEEN)\b)))
+							|\bBETWEEN\b|\bAND\s
+							|,(?=\s*$)
 							|\bIN\s+(?:\?|\(\?\))
 							|/\*.*?\*/
 							|--[^\n]*
@@ -125,12 +134,16 @@ class SqlPreprocessor
 	private function parsePart(array $match): string
 	{
 		$match = $match[0];
-		if (in_array($match[0], ["'", '"', '/', '-'], true)) { // string or comment
+		if (str_starts_with($match, '-?')) { // the space prevents a negative number from starting a comment
+			return '- ' . $this->parsePart([substr($match, 1)]);
+
+		} elseif (in_array($match[0], ["'", '"', '`', '/', '-'], true)) { // string, identifier or comment
 			return $match;
 
 		} elseif (!str_contains($match, '?')) { // command
 			$command = ltrim(strtoupper($match), "\t\n\r (");
-			$this->arrayMode = self::CommandToMode[$command] ?? null;
+			$this->arrayMode = $this->afterBetween ? null : self::CommandToMode[$command] ?? null;
+			$this->afterBetween = $command === 'BETWEEN'; // its AND does not join conditions
 			$this->useParams = isset(self::ParametricCommands[$command]) || $this->useParams;
 			return $match;
 
@@ -149,15 +162,25 @@ class SqlPreprocessor
 
 	/**
 	 * Formats a value for use in SQL at a ? placeholder.
-	 * For arrays, the mode is taken from $mode or detected from the last SQL keyword before the placeholder.
+	 * For arrays, the mode is taken from $mode or from the SQL keyword right before the placeholder. An array anywhere
+	 * else may have come from a request in place of a string and its keys would become part of the SQL.
 	 */
 	private function formatParameter(mixed $value, ?string $mode = null): string
 	{
 		if ($value instanceof \Traversable && !$value instanceof \Stringable) {
 			$value = iterator_to_array($value);
 		}
-		if (is_array($value)) {
-			$mode ??= $this->arrayMode ?? self::ModeSet;
+
+		$arrayMode = $this->arrayMode;
+		if ($mode !== self::ModeName || $arrayMode !== self::ModeValues) { // INSERT INTO ?name ?
+			$this->arrayMode = null;
+		}
+
+		if ($mode === null && is_array($value)) {
+			$mode = $arrayMode ?? self::ModeSet; // the default is for lists of values
+			if (!$arrayMode && array_filter(array_keys($value), is_string(...))) {
+				throw new Nette\InvalidArgumentException('Array with string keys is expected only right after a keyword such as WHERE, AND or SET, use ?and, ?set or other mode if it is intended here.');
+			}
 		}
 
 		$check = fn($value, $type) => "is_$type"($value)
@@ -258,12 +281,21 @@ class SqlPreprocessor
 			throw new Nette\InvalidArgumentException("Automatically detected multi-insert, but values aren't array. Use an explicit ?mode placeholder if needed.");
 		}
 
-		$cols = array_keys(is_array($groups[0]) ? $groups[0] : iterator_to_array($groups[0]));
+		$cols = array_keys(iterator_to_array($groups[0]));
 		$vals = [];
-		foreach ($groups as $group) {
+		foreach ($groups as $i => $group) {
+			$group = is_array($group) ? $group : iterator_to_array($group);
 			$rowVals = [];
 			foreach ($cols as $k) {
-				$rowVals[] = $this->formatValue($group[$k]);
+				if (!array_key_exists($k, $group)) { // the column would be silently filled with NULL
+					trigger_error("Missing value for column '$k' in multi-insert row #$i.", E_USER_WARNING);
+				}
+
+				$rowVals[] = $this->formatValue($group[$k] ?? null);
+			}
+
+			if ($extra = array_diff_key($group, array_flip($cols))) { // the column is taken from the first row only
+				trigger_error("Unexpected column '" . array_key_first($extra) . "' in multi-insert row #$i.", E_USER_WARNING);
 			}
 
 			$vals[] = implode(', ', $rowVals);
@@ -287,7 +319,7 @@ class SqlPreprocessor
 		foreach ($items as $k => $v) {
 			if (is_int($k)) { // value, value, ...
 				$res[] = $this->formatValue($v);
-			} elseif (str_ends_with($k, '=')) { // key+=value, key-=value, ...
+			} elseif (preg_match('~[-+*/%&|^]=$~D', $k)) { // key+=value, key-=value, ...
 				$col = $this->delimit(substr($k, 0, -2));
 				$res[] = $col . '=' . $col . ' ' . substr($k, -2, 1) . ' ' . $this->formatValue($v);
 			} else { // key=value, key=value, ...
@@ -305,6 +337,10 @@ class SqlPreprocessor
 	 */
 	private function formatWhere(array $items, string $mode): string
 	{
+		if (!$items && $mode === self::ModeOr) { // it would be met by all rows
+			throw new Nette\InvalidArgumentException('Placeholder ?or expects at least one condition, empty array given.');
+		}
+
 		$default = '1=1';
 		$res = [];
 		$begin = count($this->remaining);

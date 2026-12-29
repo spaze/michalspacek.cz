@@ -25,8 +25,12 @@ class Explorer
 		private readonly IStructure $structure,
 		?Conventions $conventions = null,
 		private readonly ?Nette\Caching\Storage $cacheStorage = null,
+		private readonly ?EntityMapping $entityMapping = null,
 	) {
 		$this->conventions = $conventions ?: new StaticConventions;
+		if ($entityMapping && $structure instanceof Structure) {
+			$structure->onRebuild[] = fn() => $this->validateEntityMapping();
+		}
 	}
 
 
@@ -49,12 +53,25 @@ class Explorer
 
 
 	/**
-	 * Executes callback inside a transaction.
+	 * Checks whether a transaction is active, either via transaction() or manual beginTransaction().
+	 */
+	public function isInTransaction(): bool
+	{
+		return $this->connection->isInTransaction();
+	}
+
+
+	/**
+	 * Executes callback inside a transaction. Supports nesting.
+	 * When $attempts > 1, a RetryableException raised during begin, commit
+	 * or inside the callback on the outermost transaction triggers a retry
+	 * of the whole callback. Callbacks must be idempotent. Subscribe to
+	 * Connection::$onRetry to plug in backoff between attempts.
 	 * @param  callable(static): mixed  $callback
 	 */
-	public function transaction(callable $callback): mixed
+	public function transaction(callable $callback, int $attempts = 1): mixed
 	{
-		return $this->connection->transaction(fn() => $callback($this));
+		return $this->connection->transaction(fn() => $callback($this), $attempts);
 	}
 
 
@@ -113,6 +130,50 @@ class Explorer
 	}
 
 
+	public function getEntityMapping(): ?EntityMapping
+	{
+		return $this->entityMapping;
+	}
+
+
+	/**
+	 * Checks that entity-mapping name translation is invertible over the actual columns
+	 * of every table, so that each column stays addressable: a column whose property name
+	 * translates back to a different column (e.g. a camelCase column under camelCase
+	 * mapping, or two columns sharing one property name) would be silently unreachable
+	 * and toArray() would list a key that cannot be read. A column name has to translate to
+	 * itself, otherwise it would lead to another column. Attached to Structure::$onRebuild,
+	 * so it runs only when the structure cache is being (re)built; a failure prevents
+	 * caching, so every subsequent request repeats the rebuild and fails loudly again.
+	 * @internal
+	 */
+	public function validateEntityMapping(): void
+	{
+		if (!$this->entityMapping) {
+			return;
+		}
+
+		foreach ($this->structure->getTables() as $tableInfo) {
+			$table = $tableInfo['name'];
+			foreach ($this->structure->getColumns($table) as $column) {
+				$property = $this->entityMapping->getPropertyName($column['name']);
+				$back = $this->entityMapping->getColumnName($property);
+				if ($back !== $column['name']) {
+					$hint = preg_match('#_\d#', $column['name'])
+						? "An underscore directly before a digit has no camelCase form; map the column explicitly via the mapping's except option, or rename it."
+						: 'Rename the column or adjust the mapping.';
+					throw new Nette\InvalidStateException("Column '$table.{$column['name']}' cannot be addressed through entity mapping: its property name '$property' translates back to column '$back'. $hint");
+				}
+
+				$other = $this->entityMapping->getColumnName($column['name']);
+				if ($other !== $column['name']) {
+					throw new Nette\InvalidStateException("Column '$table.{$column['name']}' cannot be addressed through entity mapping: its name is taken for a property name and translates to column '$other'. Rename the property in the mapping.");
+				}
+			}
+		}
+	}
+
+
 	/**
 	 * Creates an ActiveRow instance. Override in a subclass to map tables to custom row classes.
 	 * @param  array<string, mixed>  $data
@@ -120,7 +181,9 @@ class Explorer
 	 */
 	public function createActiveRow(array $data, Table\Selection $selection): Table\ActiveRow
 	{
-		return new Table\ActiveRow($data, $selection);
+		$class = $this->entityMapping?->getClassName($selection->getName());
+		$class = $class && class_exists($class) ? $class : Table\ActiveRow::class;
+		return new $class($data, $selection);
 	}
 
 

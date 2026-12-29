@@ -426,17 +426,17 @@
         },
         {
             "name": "latte/latte",
-            "version": "v3.1.11",
-            "version_normalized": "3.1.11.0",
+            "version": "v3.1.12",
+            "version_normalized": "3.1.12.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/latte.git",
-                "reference": "72c91b8558ca0deba79ea6119c3c2d7a1d393983"
+                "reference": "585b0d43567740336da1116595c4fcab78fcbd18"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/latte/zipball/72c91b8558ca0deba79ea6119c3c2d7a1d393983",
-                "reference": "72c91b8558ca0deba79ea6119c3c2d7a1d393983",
+                "url": "https://api.github.com/repos/nette/latte/zipball/585b0d43567740336da1116595c4fcab78fcbd18",
+                "reference": "585b0d43567740336da1116595c4fcab78fcbd18",
                 "shasum": ""
             },
             "require": {
@@ -465,8 +465,8 @@
                 "nette/php-generator": "to use tag {templatePrint}",
                 "nette/utils": "to use filter |webalize"
             },
-            "time": "2026-12-02T15:31:23+00:00",
-            "published-time": "2026-12-02T15:34:09+00:00",
+            "time": "2026-12-29T10:11:21+00:00",
+            "published-time": "2026-12-29T10:14:01+00:00",
             "bin": [
                 "bin/latte-lint"
             ],
@@ -512,7 +512,7 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/latte/issues",
-                "source": "https://github.com/nette/latte/tree/v3.1.11"
+                "source": "https://github.com/nette/latte/tree/v3.1.12"
             },
             "install-path": "../latte/latte"
         },
@@ -1001,40 +1001,45 @@
         },
         {
             "name": "nette/database",
-            "version": "v3.2.10",
-            "version_normalized": "3.2.10.0",
+            "version": "v3.3.0",
+            "version_normalized": "3.3.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/database.git",
-                "reference": "a5c1831b70792375776fc0e9ce81ede7392e6444"
+                "reference": "cf13f07c2ebc0f025d14430115c9b64f1fc302f1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/database/zipball/a5c1831b70792375776fc0e9ce81ede7392e6444",
-                "reference": "a5c1831b70792375776fc0e9ce81ede7392e6444",
+                "url": "https://api.github.com/repos/nette/database/zipball/cf13f07c2ebc0f025d14430115c9b64f1fc302f1",
+                "reference": "cf13f07c2ebc0f025d14430115c9b64f1fc302f1",
                 "shasum": ""
             },
             "require": {
                 "ext-pdo": "*",
-                "nette/caching": "^3.2",
-                "nette/utils": "^4.0",
-                "php": "8.1 - 8.6"
+                "nette/caching": "^3.4 || ^4.0",
+                "nette/utils": "^4.1",
+                "php": "8.4 - 8.6"
+            },
+            "conflict": {
+                "tracy/tracy": "<2.12"
             },
             "require-dev": {
                 "jetbrains/phpstorm-attributes": "^1.2",
-                "mockery/mockery": "^1.6@stable",
+                "mockery/mockery": "^1.6.10@stable",
                 "nette/di": "^3.1",
+                "nette/neon": "^3.4.4 || ^4.0",
                 "nette/phpstan-rules": "^1.0.5",
                 "nette/tester": "^2.6",
                 "phpstan/extension-installer": "^1.4@stable",
                 "phpstan/phpstan": "^2.3@stable",
-                "tracy/tracy": "^2.9"
+                "tracy/tracy": "^2.12"
             },
-            "time": "2026-10-27T21:45:24+00:00",
+            "time": "2026-12-29T11:17:07+00:00",
+            "published-time": "2026-12-29T11:37:23+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-master": "3.2-dev"
+                    "dev-master": "3.3-dev"
                 }
             },
             "installation-source": "dist",
@@ -1076,7 +1081,7 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/database/issues",
-                "source": "https://github.com/nette/database/tree/v3.2.10"
+                "source": "https://github.com/nette/database/tree/v3.3.0"
             },
             "install-path": "../nette/database"
         },
@@ -1485,17 +1490,17 @@
         },
         {
             "name": "nette/php-generator",
-            "version": "v4.2.6",
-            "version_normalized": "4.2.6.0",
+            "version": "v4.2.7",
+            "version_normalized": "4.2.7.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/php-generator.git",
-                "reference": "c8370353122485f4c4bc87151abcf886c87013eb"
+                "reference": "0af52e45f94ed9513fef5dae030e306bfbe4a713"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/php-generator/zipball/c8370353122485f4c4bc87151abcf886c87013eb",
-                "reference": "c8370353122485f4c4bc87151abcf886c87013eb",
+                "url": "https://api.github.com/repos/nette/php-generator/zipball/0af52e45f94ed9513fef5dae030e306bfbe4a713",
+                "reference": "0af52e45f94ed9513fef5dae030e306bfbe4a713",
                 "shasum": ""
             },
             "require": {
@@ -1515,8 +1520,8 @@
             "suggest": {
                 "nikic/php-parser": "to use ClassType::from(withBodies: true) & ClassType::fromCode()"
             },
-            "time": "2026-12-28T18:11:39+00:00",
-            "published-time": "2026-12-28T18:22:15+00:00",
+            "time": "2026-12-29T10:25:57+00:00",
+            "published-time": "2026-12-29T10:28:15+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
@@ -1555,7 +1560,7 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/php-generator/issues",
-                "source": "https://github.com/nette/php-generator/tree/v4.2.6"
+                "source": "https://github.com/nette/php-generator/tree/v4.2.7"
             },
             "install-path": "../nette/php-generator"
         },

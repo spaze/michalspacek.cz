@@ -10,7 +10,7 @@ namespace Nette\Database;
 use Nette;
 use Nette\Bridges\DatabaseTracy\ConnectionPanel;
 use Tracy;
-use function count, is_array, is_bool, is_float, is_resource, is_string, strlen;
+use function count, is_array, is_bool, is_int, is_resource, is_string, strlen;
 
 
 /**
@@ -101,24 +101,21 @@ class Helpers
 		$sql = preg_replace('#[ \t]{2,}#', ' ', $sql);
 
 		$sql = wordwrap($sql, 100);
-		$sql = preg_replace('#([ \t]*\r?\n){2,}#', "\n", $sql);
+		$sql = preg_replace('#[ \t]*\r?\n[ \t\r\n]*\n#', "\n", $sql);
 
 		// syntax highlight
 		$sql = htmlspecialchars($sql, ENT_IGNORE, 'UTF-8');
 		$sql = preg_replace_callback(
-			"#(/\\*.+?\\*/)|(\\*\\*.+?\\*\\*)|(?<=[\\s,(])($keywords1)(?=[\\s,)])|(?<=[\\s,(=])($keywords2)(?=[\\s,)=])#is",
+			"#(/\\*(?:[^*]++|\\*+(?!/))*+(?:\\*/|\\z))|(?<=[\\s,(])($keywords1)(?=[\\s,)])|(?<=[\\s,(=])($keywords2)(?=[\\s,)=])#is",
 			function (array $matches) {
 				if (!empty($matches[1])) { // comment
 					return '<em style="color:gray">' . $matches[1] . '</em>';
 
-				} elseif (!empty($matches[2])) { // error
-					return '<strong style="color:red">' . $matches[2] . '</strong>';
+				} elseif (!empty($matches[2])) { // most important keywords
+					return '<strong style="color:blue">' . $matches[2] . '</strong>';
 
-				} elseif (!empty($matches[3])) { // most important keywords
-					return '<strong style="color:blue">' . $matches[3] . '</strong>';
-
-				} elseif (!empty($matches[4])) { // other keywords
-					return '<strong style="color:green">' . $matches[4] . '</strong>';
+				} elseif (!empty($matches[3])) { // other keywords
+					return '<strong style="color:green">' . $matches[3] . '</strong>';
 				}
 			},
 			$sql,
@@ -153,7 +150,7 @@ class Helpers
 					$info = stream_get_meta_data($param);
 				}
 
-				return '<i' . (isset($info['uri']) ? ' title="' . htmlspecialchars($info['uri'], ENT_NOQUOTES, 'UTF-8') . '"' : null)
+				return '<i' . (isset($info['uri']) ? ' title="' . htmlspecialchars($info['uri'], ENT_QUOTES, 'UTF-8') . '"' : null)
 					. '>&lt;' . htmlspecialchars($type, ENT_NOQUOTES, 'UTF-8') . ' resource&gt;</i> ';
 
 			} elseif (is_bool($param)) {
@@ -239,7 +236,7 @@ class Helpers
 			if ($value === null || $value === false || $type === IStructure::FIELD_TEXT) {
 				// do nothing
 			} elseif ($type === IStructure::FIELD_INTEGER) {
-				$row[$key] = is_float($tmp = $value * 1) ? $value : $tmp;
+				$row[$key] = is_numeric($value) && is_int($tmp = $value * 1) ? $tmp : $value; // SQLite may store a text there
 
 			} elseif ($type === IStructure::FIELD_FLOAT || $type === IStructure::FIELD_DECIMAL) {
 				$row[$key] = (float) $value;
@@ -248,12 +245,15 @@ class Helpers
 				$row[$key] = $value && $value !== 'f' && $value !== 'F';
 
 			} elseif ($type === IStructure::FIELD_DATETIME || $type === IStructure::FIELD_DATE) {
-				$row[$key] = str_starts_with($value, '0000-00')
-					? null
-					: new $dateTimeClass($value);
+				$row[$key] = match (true) {
+					str_starts_with($value, '0000-00') => null,
+					// infinity, a relative or zero part of a date, year above 9999 or BC would fail or become a different date
+					(bool) preg_match('#^(?:\D*$|\+|\d{4}-(?:00|\d\d-00)|\d{5,}-)|\sBC$#Di', $value) => $value,
+					default => new $dateTimeClass($value),
+				};
 
 			} elseif ($type === IStructure::FIELD_TIME) {
-				$row[$key] = (new $dateTimeClass($value))->setDate(1, 1, 1);
+				$row[$key] = new $dateTimeClass($value)->setDate(1, 1, 1);
 
 			} elseif ($type === IStructure::FIELD_TIME_INTERVAL) {
 				preg_match('#^(-?)(\d+)\D(\d+)\D(\d+)(\.\d+)?$#D', $value, $m);
@@ -292,7 +292,10 @@ class Helpers
 		$pdo = $connection->getPdo(); // native query without logging
 		while (($s = fgets($handle)) !== false) {
 			$size += strlen($s);
-			if (!strncasecmp($s, 'DELIMITER ', 10)) {
+			if (
+				!strncasecmp($s, 'DELIMITER ', 10)
+				&& preg_match('~(?:\s++|(?:--|\#)[^\n]*+|/\*.*?\*/)*+\z~As', $sql) // only comments precede it, so it is not inside a string
+			) {
 				$delimiter = trim(substr($s, 10));
 
 			} elseif (str_ends_with($ts = rtrim($s), $delimiter)) {
@@ -321,7 +324,7 @@ class Helpers
 	}
 
 
-	/** @deprecated  use Nette\Bridges\DatabaseTracy\ConnectionPanel::initialize() */
+	#[\Deprecated('use Nette\Bridges\DatabaseTracy\ConnectionPanel::initialize()', since: '3.1.2')]
 	public static function createDebugPanel(
 		Connection $connection,
 		bool $explain,
@@ -334,7 +337,7 @@ class Helpers
 	}
 
 
-	/** @deprecated  use Nette\Bridges\DatabaseTracy\ConnectionPanel::initialize() */
+	#[\Deprecated('use Nette\Bridges\DatabaseTracy\ConnectionPanel::initialize()', since: '3.1.5')]
 	public static function initializeTracy(
 		Connection $connection,
 		bool $addBarPanel = false,
@@ -362,7 +365,7 @@ class Helpers
 				return [];
 			}
 			$keys = array_keys((array) reset($rows));
-			if (!count($keys)) {
+			if ($keys === []) {
 				throw new \LogicException('Result set does not contain any column.');
 			}
 			if (count($keys) === 1) {
@@ -462,12 +465,35 @@ class Helpers
 
 
 	/**
+	 * Translates array keys from PHP property names to database column names via EntityMapping.
+	 * Preserves integer keys and compound assignment operator suffixes (e.g. `firstName+=`).
+	 * @param  array<int|string, mixed>  $data
+	 * @return array<int|string, mixed>
+	 * @internal
+	 */
+	public static function translateColumns(array $data, EntityMapping $mapping): array
+	{
+		$result = [];
+		foreach ($data as $key => $value) {
+			if (is_int($key)) {
+				$result[$key] = $value;
+			} elseif (preg_match('#^(.*)([-+*/%&|^]=)$#D', $key, $m)) {
+				$result[$mapping->getColumnName($m[1]) . $m[2]] = $value;
+			} else {
+				$result[$mapping->getColumnName($key)] = $value;
+			}
+		}
+		return $result;
+	}
+
+
+	/**
 	 * Parses a SQL column type string into its components.
 	 * @return array{type: ?string, size: ?int, scale: ?int, parameters: ?string}
 	 */
 	public static function parseColumnType(string $type): array
 	{
-		preg_match('/^([^(]+)(?:\((?:(\d+)(?:,(\d+))?|([^)]+))\))?/', $type, $m, PREG_UNMATCHED_AS_NULL);
+		preg_match('/^([^(]+)(?:\((?:(\d+)(?:,\s*(\d+))?|([^)]+))\))?/', $type, $m, PREG_UNMATCHED_AS_NULL);
 		return [
 			'type' => $m[1] ?? null,
 			'size' => isset($m[2]) ? (int) $m[2] : null,

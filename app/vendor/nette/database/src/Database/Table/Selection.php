@@ -9,7 +9,7 @@ namespace Nette\Database\Table;
 
 use Nette;
 use Nette\Database\{Conventions, Explorer};
-use function count, func_num_args, is_array, is_int;
+use function count, func_num_args, is_array, is_int, is_string;
 
 
 /**
@@ -291,7 +291,17 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 				}
 			}
 		} elseif (is_array($key) && !Nette\Utils\Arrays::isList($key)) { // key contains column names
+			if ($mapping = $this->explorer->getEntityMapping()) {
+				$key = Nette\Database\Helpers::translateColumns($key, $mapping);
+			}
+
+			$columns = (array) $this->getPrimary();
+			if (count($key) !== count($columns) || array_diff_key($key, array_flip($columns))) {
+				throw new Nette\InvalidArgumentException("Array passed as primary key of table '$this->name' must have exactly the keys " . implode(', ', $columns) . '.');
+			}
+
 			$this->where($key);
+
 		} else {
 			$primary = $this->getPrimary();
 			if (is_array($primary)) {
@@ -360,7 +370,10 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 	 */
 	public function whereOr(array $parameters): static
 	{
-		if (count($parameters) < 2) {
+		if (!$parameters) { // it would be met by all rows
+			throw new Nette\InvalidArgumentException('At least one condition is expected, empty array given.');
+
+		} elseif (count($parameters) < 2) {
 			return $this->where($parameters);
 		}
 
@@ -379,12 +392,12 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 				}
 
 				$columns[] = $key;
-				$values = [...$values, ...$qNumber > 1 ? $val : [$val]];
+				array_push($values, ...($qNumber > 1 ? array_values($val) : [$val]));
 			}
 		}
 
 		$columnsString = '(' . implode(') OR (', $columns) . ')';
-		return $this->where($columnsString, $values);
+		return $this->where($columnsString, ...$values);
 	}
 
 
@@ -819,90 +832,95 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 
 
 	/**
-	 * Inserts one or more rows into the table.
-	 * A single associative array inserts one row and returns the inserted ActiveRow;
-	 * a list of rows or a Selection performs a bulk insert and returns the number of affected rows.
-	 * @param  iterable<string, mixed>|iterable<int, array<string, mixed>>|Selection<ActiveRow>  $data
-	 * @return ($data is list<mixed>|Selection<ActiveRow> ? int : T|array<mixed>|int)
+	 * Inserts a single row into the table and returns the inserted ActiveRow, or null when the
+	 * inserted row cannot be identified by its primary key. A row with an integer primary key
+	 * is loaded lazily: it holds only the key and fetches the remaining columns on first access.
+	 * Passing a list of rows or a Selection is deprecated, use insertMany() instead.
+	 * @param  iterable<string, mixed>|list<array<string, mixed>>|Selection<ActiveRow>  $data
+	 * @return ($data is non-empty-list<mixed>|Selection<ActiveRow> ? int : T|null)
 	 */
-	public function insert(iterable $data): ActiveRow|array|int
+	public function insert(iterable $data): ActiveRow|int|null
 	{
-		if ($data instanceof self) { // INSERT ... SELECT identifies no row, it only reports the count
-			$return = $this->explorer->query(
-				$this->sqlBuilder->buildInsertQuery() . ' ' . $data->getSql(),
-				...$data->getSqlBuilder()->getParameters(),
-			);
-			$this->loadRefCache();
-			unset($this->refCache['referencing'][$this->getGeneralCacheKey()][$this->getSpecificCacheKey()]);
-			return $return->getRowCount()
-				?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
+		if ($data instanceof self) {
+			trigger_error(__METHOD__ . '() with a Selection is deprecated, use insertMany() instead.', E_USER_DEPRECATED);
+			return $this->insertMany($data);
+		}
+
+		// an empty array is a single row of database defaults, not a bulk insert
+		$data = Nette\Database\Helpers::materializeRows($data);
+		if (Nette\Database\Helpers::isRowList($data)) {
+			trigger_error(__METHOD__ . '() with a list of rows is deprecated, use insertMany() instead.', E_USER_DEPRECATED);
+			return $this->insertMany($data);
 		}
 
 		// should be called before query for not to spoil PDO::lastInsertId
 		$primarySequenceName = $this->getPrimarySequence();
 		$primaryAutoincrementKey = $this->explorer->getStructure()->getPrimaryAutoincrementKey($this->name);
 
-		// an empty array is a single row of database defaults, not a bulk insert
-		$data = Nette\Database\Helpers::materializeRows($data);
-		$bulk = Nette\Database\Helpers::isRowList($data);
-		if ($bulk) {
-			$data = array_values($data); // keys may have gaps, ?values needs a list
+		if ($mapping = $this->explorer->getEntityMapping()) {
+			$data = Nette\Database\Helpers::translateColumns($data, $mapping);
 		}
 
-		$return = $this->explorer->query($this->sqlBuilder->buildInsertQuery() . ' ?values', $data);
+		$this->explorer->query($this->sqlBuilder->buildInsertQuery() . ' ?values', $data);
+
 		$this->loadRefCache();
 
-		if ($bulk || $this->primary === null) {
+		if ($this->primary === null) {
 			$this->clearReferencingCache();
-			return $return->getRowCount()
-				?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
+			return null; // a table without a primary key has no identifiable row
 		}
 
+		// collect the primary key of the inserted row to load it back as an ActiveRow
+		$primaryColumns = (array) $this->primary;
 		$primaryKey = [];
-		foreach ((array) $this->primary as $key) {
-			if (isset($data[$key])) {
-				$primaryKey[$key] = $data[$key];
+		foreach ($primaryColumns as $column) {
+			if (isset($data[$column])) {
+				$primaryKey[$column] = $data[$column];
 			}
 		}
 
-		// First check sequence
-		if (!empty($primarySequenceName) && $primaryAutoincrementKey) {
-			$primaryKey[$primaryAutoincrementKey] = $this->explorer->getInsertId(
-				$this->explorer->getConnection()->getDriver()->delimite($primarySequenceName),
-			);
+		if ($primaryAutoincrementKey) {
+			$given = $primaryKey[$primaryAutoincrementKey] ?? null;
+			if (!$primarySequenceName) {
+				$primaryKey[$primaryAutoincrementKey] = $this->explorer->getInsertId();
 
-		// Autoincrement primary without sequence
-		} elseif ($primaryAutoincrementKey) {
-			$primaryKey[$primaryAutoincrementKey] = $this->explorer->getInsertId($primarySequenceName);
-
-		// Multi column primary without autoincrement
-		} elseif (is_array($this->primary)) {
-			foreach ($this->primary as $key) {
-				if (!isset($data[$key])) {
-					$this->clearReferencingCache();
-					return $data;
-				}
+			} elseif ($given === null || $given instanceof Nette\Database\SqlLiteral) { // a sequence does not know a key given in the data
+				$primaryKey[$primaryAutoincrementKey] = $this->explorer->getInsertId(
+					$this->explorer->getConnection()->getDriver()->delimite($primarySequenceName),
+				);
 			}
+		}
 
-		// Primary without autoincrement, try get primary from inserting data
-		} elseif ($this->primary && isset($data[$this->primary])) {
-			$primaryKey = $data[$this->primary];
-
-		// If primaryKey cannot be prepared, return inserted rows count
-		} else {
+		if (count($primaryKey) !== count($primaryColumns)) {
 			$this->clearReferencingCache();
-			return $return->getRowCount()
-				?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
+			return null; // the inserted row cannot be identified by its primary key
 		}
 
-		/** @phpstan-var T $row */
-		$row = $this->createSelectionInstance()
+		$selection = $this->createSelectionInstance($this->name)
 			->select('*')
-			->wherePrimary($primaryKey)
-			->fetch()
-			?? throw new Nette\ShouldNotHappenException;
+			->wherePrimary($primaryKey);
+
+		$types = array_column($this->explorer->getStructure()->getColumns($this->name), 'nativetype', 'name');
+		$isInteger = fn($value, $column) => (is_int($value) || (is_string($value) && (string) (int) $value === $value))
+			&& Nette\Database\Helpers::detectType($types[$column] ?? '') === Nette\Database\IStructure::FIELD_INTEGER;
+
+		if (array_all($primaryKey, $isInteger)) {
+			// the key is what the database holds, so the remaining columns can wait for the first access
+			/** @phpstan-var T $row */
+			$row = $this->explorer->createActiveRow(array_map(intval(...), $primaryKey), $selection);
+			$row->deferFetch();
+
+		} else { // any other key may be stored in a different form
+			/** @phpstan-var ?T $row */
+			$row = $selection->fetch();
+			if (!$row) {
+				$this->clearReferencingCache();
+				return null;
+			}
+		}
 
 		if ($this->rows !== null) {
+			$row->setTable($this); // delete() of the row has to remove it from here
 			if ($signature = $row->getSignature(throw: false)) {
 				$this->rows[$signature] = $row;
 				$this->data[$signature] = $row;
@@ -917,22 +935,58 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 
 
 	/**
+	 * Inserts multiple rows in a single query and returns the number of affected rows.
+	 * @param  iterable<array<string, mixed>|Nette\Database\Row>|Selection<ActiveRow>  $data
+	 */
+	public function insertMany(iterable $data): int
+	{
+		if ($data instanceof self) {
+			$return = $this->explorer->query(
+				$this->sqlBuilder->buildInsertQuery() . ' ' . $data->getSql(),
+				...$data->getSqlBuilder()->getParameters(),
+			);
+
+		} else {
+			$data = Nette\Database\Helpers::materializeRows($data);
+			if (!$data) {
+				return 0;
+			} elseif (!Nette\Database\Helpers::isRowList($data)) {
+				throw new Nette\InvalidArgumentException('insertMany() expects a list of rows or a Selection; use insert() for a single row.');
+			}
+
+			$data = array_values($data); // the keys may have gaps, e.g. left by array_filter()
+			if ($mapping = $this->explorer->getEntityMapping()) {
+				$data = array_map(fn($row) => Nette\Database\Helpers::translateColumns(iterator_to_array($row), $mapping), $data);
+			}
+
+			$return = $this->explorer->query($this->sqlBuilder->buildInsertQuery() . ' ?values', $data);
+		}
+
+		$this->loadRefCache();
+		$this->clearReferencingCache();
+		return $return->getRowCount()
+			?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
+	}
+
+
+	/**
 	 * Updates all rows matching current conditions. JOINs in UPDATE are supported only by MySQL.
 	 * @param  iterable<string, mixed>  $data
 	 * @return int  number of affected rows
 	 */
 	public function update(iterable $data): int
 	{
-		if ($data instanceof \Traversable) {
-			$data = iterator_to_array($data);
-		}
-
+		$data = iterator_to_array($data);
 		if (!$data) {
 			return 0;
 		}
 
+		if ($mapping = $this->explorer->getEntityMapping()) {
+			$data = Nette\Database\Helpers::translateColumns($data, $mapping);
+		}
+
 		return $this->explorer
-			->query($this->sqlBuilder->buildUpdateQuery(), ...[$data, ...$this->sqlBuilder->getParameters()])
+			->query($this->sqlBuilder->buildUpdateQuery(), ...[$data, ...$this->sqlBuilder->getUpdateParameters()])
 			->getRowCount()
 			?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
 	}
@@ -944,7 +998,9 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 	 */
 	public function delete(): int
 	{
-		return $this->query($this->sqlBuilder->buildDeleteQuery())->getRowCount()
+		return $this->explorer
+			->query($this->sqlBuilder->buildDeleteQuery(), ...$this->sqlBuilder->getDeleteParameters())
+			->getRowCount()
 			?? throw new Nette\InvalidStateException('Cannot determine the number of affected rows.');
 	}
 
@@ -1028,6 +1084,7 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 		/** @var ?GroupedSelection<ActiveRow> $prototype */
 		$prototype = &$this->refCache['referencingPrototype'][$this->getSpecificCacheKey()]["$table.$column"];
 		if (!$prototype) {
+			$this->execute(); // the selection may not be executed yet, e.g. when the row comes lazily from insert()
 			$prototype = $this->createGroupedSelectionInstance($table, $column);
 			$prototype->where("$table.$column", array_keys((array) $this->rows));
 			$prototype->getSpecificCacheKey();
@@ -1095,7 +1152,7 @@ class Selection implements \Iterator, IRowContainer, \ArrayAccess, \Countable
 	public function offsetSet($key, $value): void
 	{
 		$this->execute();
-		$this->rows[$key] = $value;
+		$this->rows[$key] = $this->data[$key] = $value;
 	}
 
 

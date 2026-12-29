@@ -25,6 +25,9 @@ class Connection
 
 	/** @var array<callable(static, ResultSet|DriverException): void>  Occurs after query is executed */
 	public array $onQuery = [];
+
+	/** @var array<callable(static, int, RetryableException): void>  Occurs before a transaction() retry */
+	public array $onRetry = [];
 	private Driver $driver;
 	private SqlPreprocessor $preprocessor;
 	private ?PDO $pdo = null;
@@ -63,14 +66,20 @@ class Connection
 			return;
 		}
 
+		$dsn = $this->dsn;
+		$driverClass = ($this->options['driverClass'] ?? null) ?: Drivers\MySqlDriver::class;
+		if (str_starts_with($dsn, 'mysql:') && is_a($driverClass, Drivers\MySqlDriver::class, allow_string: true)) {
+			$dsn = Drivers\MySqlDriver::setDsnCharset($dsn, $this->options);
+		}
+
 		try {
-			$this->pdo = new PDO($this->dsn, $this->user, $this->password, $this->options);
+			$pdo = new PDO($dsn, $this->user, $this->password, $this->options);
 		} catch (PDOException $e) {
 			throw ConnectionException::from($e);
 		}
 
 		$class = empty($this->options['driverClass'])
-			? 'Nette\Database\Drivers\\' . ucfirst(str_replace('sql', 'Sql', $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME))) . 'Driver'
+			? 'Nette\Database\Drivers\\' . ucfirst(str_replace('sql', 'Sql', $pdo->getAttribute(PDO::ATTR_DRIVER_NAME))) . 'Driver'
 			: $this->options['driverClass'];
 		if (!class_exists($class)) {
 			throw new Nette\InvalidStateException(empty($this->options['driverClass'])
@@ -82,8 +91,15 @@ class Connection
 			throw new Nette\InvalidStateException("Driver class '$class' does not implement " . Driver::class . '.');
 		}
 		$this->driver = $driver;
+		$this->pdo = $pdo;
 		$this->preprocessor = new SqlPreprocessor($this);
-		$this->driver->initialize($this, $this->options);
+		try {
+			$this->driver->initialize($this, $this->options);
+		} catch (\Throwable $e) {
+			$this->pdo = null; // the next query must not run on a connection that is only half set up
+			throw $e;
+		}
+
 		Arrays::invoke($this->onConnect, $this);
 	}
 
@@ -174,7 +190,15 @@ class Connection
 	{
 		$pdo = $this->getPdo(); // ConnectionException is a PDOException, the catch below must not see it
 		try {
-			return $pdo->quote($string, $type);
+			$res = $pdo->quote($string, $type);
+			if ($res === false) {
+				throw new PDOException('String is not valid in the charset of the connection.');
+			}
+
+			return $type === PDO::PARAM_STR && str_contains($res, "\\'") // SqlPreprocessor takes \' for the end of the string
+				? "'" . implode("''", array_map(fn($part) => substr($pdo->quote($part), 1, -1), explode("'", $string))) . "'"
+				: $res;
+
 		} catch (PDOException $e) {
 			throw $this->driver->convertException($e);
 		}
@@ -225,37 +249,71 @@ class Connection
 
 
 	/**
+	 * Checks whether a transaction is active, either via transaction() or manual beginTransaction().
+	 */
+	public function isInTransaction(): bool
+	{
+		return $this->transactionDepth > 0 || ($this->pdo?->inTransaction() ?? false);
+	}
+
+
+	/**
 	 * Executes callback inside a transaction. Supports nesting.
+	 * When $attempts > 1, a RetryableException raised during begin, commit
+	 * or inside the callback on the outermost transaction triggers a retry
+	 * of the whole callback. Callbacks must be idempotent. The $onRetry
+	 * event fires before each retry and is the place to apply backoff.
 	 * @param  callable(static): mixed  $callback
 	 */
-	public function transaction(callable $callback): mixed
+	public function transaction(callable $callback, int $attempts = 1): mixed
 	{
-		if ($this->transactionDepth === 0) {
-			$this->beginTransaction();
+		if ($attempts < 1) {
+			throw new Nette\InvalidArgumentException('Number of attempts must be at least 1.');
 		}
 
-		$this->transactionDepth++;
-		try {
-			$res = $callback($this);
-		} catch (\Throwable $e) {
-			$this->transactionDepth--;
-			if ($this->transactionDepth === 0) {
-				try {
-					$this->rollBack();
-				} catch (\Throwable) {
-					// e.g. after a deadlock the server has already rolled back; the original exception matters more
+		for ($attempt = 1;; $attempt++) {
+			$phase = 'begin';
+			try {
+				if ($this->transactionDepth === 0) {
+					$this->beginTransaction();
 				}
+
+				$this->transactionDepth++;
+				$phase = 'body';
+				$res = $callback($this);
+				$this->transactionDepth--;
+				$phase = 'commit';
+				if ($this->transactionDepth === 0) {
+					$this->commit();
+				}
+
+				return $res;
+
+			} catch (\Throwable $e) {
+				if ($phase === 'body') {
+					$this->transactionDepth--;
+				}
+
+				if ($this->transactionDepth === 0 && $phase !== 'begin') {
+					try {
+						$this->rollBack();
+					} catch (\Throwable) {
+						// server may have already rolled back (deadlock) or the
+						// connection may be gone; the original $e is what matters
+					}
+				}
+
+				if ($this->transactionDepth === 0
+					&& $attempt < $attempts
+					&& $e instanceof RetryableException
+				) {
+					Arrays::invoke($this->onRetry, $this, $attempt, $e);
+					continue;
+				}
+
+				throw $e;
 			}
-
-			throw $e;
 		}
-
-		$this->transactionDepth--;
-		if ($this->transactionDepth === 0) {
-			$this->commit();
-		}
-
-		return $res;
 	}
 
 
@@ -298,7 +356,7 @@ class Connection
 	{
 		$this->connect();
 		return $params
-			? $this->preprocessor->process(func_get_args())
+			? (clone $this->preprocessor)->process(func_get_args()) // a parameter may run a query when converted to string
 			: [$sql, []];
 	}
 
