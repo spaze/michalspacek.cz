@@ -5,6 +5,7 @@
 document.cookie = navigator.webdriver ? 'tracy-webdriver=1;path=/;SameSite=Lax' : 'tracy-webdriver=;path=/;Max-Age=0;SameSite=Lax';
 
 let requestId = document.currentScript.dataset.id,
+	nonce = document.currentScript.nonce,
 	ajaxCounter = 1,
 	baseUrl = location.href.split('#')[0];
 
@@ -32,7 +33,7 @@ function restoreJSON(key) {
 class Panel {
 	constructor(id) {
 		this.id = id;
-		this.elem = document.getElementById(this.id);
+		this.elem = Debug.shadow.querySelector('#' + CSS.escape(this.id));
 		this.elem.Tracy = this.elem.Tracy || {};
 	}
 
@@ -41,10 +42,11 @@ class Panel {
 		let elem = this.elem;
 
 		this.init = function () {};
-		elem.innerHTML = elem.tracyContent = elem.dataset.tracyContent;
+		elem.tracyContent = elem.dataset.tracyContent;
+		elem.append(Tracy.createFragment(elem.tracyContent));
 		delete elem.dataset.tracyContent;
-		Tracy.Dumper.init(Debug.layer);
-		evalScripts(elem);
+		Tracy.Dumper.init(Debug.shadow);
+		Tracy.activate(elem);
 
 		draggable(elem, {
 			handles: elem.querySelectorAll('h1'),
@@ -164,17 +166,21 @@ class Panel {
 		doc.body.id = 'tracy-debug';
 
 		let script = doc.createElement('script');
-		script.src = baseUrl + '_tracy_bar=js&XDEBUG_SESSION_STOP=1';
+		script.src = Tracy.trusted.scriptURL(baseUrl + '_tracy_bar=js&XDEBUG_SESSION_STOP=1');
 		script.async = true;
-		script.addEventListener('load', () => win.Tracy.Dumper.init());
+		script.nonce = nonce;
+		script.addEventListener('load', () => {
+			win.Tracy.adoptStyleSheets(doc, ['shared', 'bar']);
+			win.Tracy.Dumper.init();
+		});
 		doc.head.appendChild(script);
 
 		let meta = this.elem.parentElement.lastElementChild;
-		doc.body.innerHTML = '<tracy-div itemscope>'
+		doc.body.replaceChildren(Tracy.createFragment('<div itemscope>'
 			+ '<div class="tracy-panel tracy-mode-window" id="' + this.elem.id + '">' + this.elem.tracyContent + '</div>'
 			+ meta.outerHTML
-			+ '</tracy-div>';
-		evalScripts(doc.body);
+			+ '</div>'));
+		Tracy.activate(doc.body);
 		if (this.elem.querySelector('h1')) {
 			doc.title = this.elem.querySelector('h1').textContent;
 		}
@@ -260,7 +266,7 @@ Panel.zIndexCounter = 1;
 class Bar {
 	init() {
 		this.id = 'tracy-debug-bar';
-		this.elem = document.getElementById(this.id);
+		this.elem = Debug.shadow.querySelector('#' + this.id);
 
 		draggable(this.elem, {
 			handles: this.elem.querySelectorAll('li:first-child'),
@@ -364,7 +370,7 @@ class Bar {
 
 
 	close() {
-		document.getElementById('tracy-debug').style.display = 'none';
+		Debug.host.style.display = 'none';
 	}
 
 
@@ -403,15 +409,30 @@ class Debug {
 	static init(content) {
 		Debug.bar = new Bar;
 		Debug.panels = {};
+
+		// Shadow DOM for CSS isolation
+		let host = document.createElement('tracy-bar');
+		Debug.host = host;
+		let shadow = host.attachShadow({ mode: 'open' });
+		Debug.shadow = shadow;
+		Tracy.adoptStyleSheets(shadow, ['shared', 'bar']);
+
+		// #tracy-debug wrapper is kept for backward compatibility of third-party panel CSS
 		Debug.layer = document.createElement('tracy-div');
 		Debug.layer.setAttribute('id', 'tracy-debug');
-		Debug.layer.innerHTML = content;
-		(document.body || document.documentElement).appendChild(Debug.layer);
-		evalScripts(Debug.layer);
-		Debug.layer.style.display = 'block';
+		Debug.layer.append(Tracy.createFragment(content));
+		shadow.appendChild(Debug.layer);
+
+		(document.body || document.documentElement).appendChild(host);
+		Tracy.activate(Debug.layer);
+		if (host.showPopover) { // top layer wins over any host-page z-index or modal <dialog>
+			host.popover = 'manual';
+			host.showPopover();
+		}
+		host.style.display = 'block';
 		Debug.bar.init();
 
-		Debug.layer.querySelectorAll('.tracy-panel').forEach((panel) => {
+		Debug.shadow.querySelectorAll('.tracy-panel').forEach((panel) => {
 			Debug.panels[panel.id] = new Panel(panel.id);
 			Debug.panels[panel.id].restorePosition();
 		});
@@ -449,12 +470,12 @@ class Debug {
 			});
 		}
 
-		Debug.layer.insertAdjacentHTML('beforeend', content.panels);
-		evalScripts(Debug.layer);
-		Debug.bar.elem.insertAdjacentHTML('beforeend', content.bar);
+		Debug.layer.append(Tracy.createFragment(content.panels));
+		Debug.bar.elem.append(Tracy.createFragment(content.bar));
+		Tracy.activate(Debug.layer);
 		let ajaxBar = Debug.bar.elem.querySelector('.tracy-row:last-child');
 
-		Debug.layer.querySelectorAll('.tracy-panel').forEach((panel) => {
+		Debug.shadow.querySelectorAll('.tracy-panel').forEach((panel) => {
 			if (!Debug.panels[panel.id]) {
 				Debug.panels[panel.id] = new Panel(panel.id);
 				Debug.panels[panel.id].restorePosition();
@@ -538,103 +559,74 @@ class Debug {
 			Debug.scriptElem.remove();
 		}
 		Debug.scriptElem = document.createElement('script');
-		Debug.scriptElem.src = url;
+		Debug.scriptElem.src = Tracy.trusted.scriptURL(url);
 		(document.body || document.documentElement).appendChild(Debug.scriptElem);
 	}
 }
 
 
-function evalScripts(elem) {
-	elem.querySelectorAll('script').forEach((script) => {
-		if ((!script.hasAttribute('type') || script.type === 'text/javascript' || script.type === 'application/javascript') && !script.tracyEvaluated) {
-			let document = script.ownerDocument;
-			let dolly = document.createElement('script');
-			dolly.textContent = script.textContent;
-			(document.body || document.documentElement).appendChild(dolly);
-			dolly.remove();
-			script.tracyEvaluated = true;
-		}
-	});
-}
-
-
-let dragging;
-
-function draggable(elem, options) {
-	let dE = document.documentElement, started, deltaX, deltaY, clientX, clientY;
-	options = options || {};
+function draggable(elem, options = {}) {
+	let started, deltaX, deltaY, clientX, clientY, rafId;
 
 	let redraw = () => {
-		if (dragging) {
-			setPosition(elem, { left: clientX + deltaX, top: clientY + deltaY });
-			requestAnimationFrame(redraw);
-		}
-	};
-
-	let onMove = (e) => {
-		if (e.buttons === 0) {
-			return onEnd(e);
-		}
-		if (!started) {
-			if (options.draggedClass) {
-				elem.classList.add(options.draggedClass);
-			}
-			if (options.start) {
-				options.start(e, elem);
-			}
-			started = true;
-		}
-
-		clientX = e.touches ? e.touches[0].clientX : e.clientX;
-		clientY = e.touches ? e.touches[0].clientY : e.clientY;
-		return false;
-	};
-
-	let onEnd = (e) => {
-		if (started) {
-			if (options.draggedClass) {
-				elem.classList.remove(options.draggedClass);
-			}
-			if (options.stop) {
-				options.stop(e, elem);
-			}
-		}
-		dragging = null;
-		dE.removeEventListener('mousemove', onMove);
-		dE.removeEventListener('mouseup', onEnd);
-		dE.removeEventListener('touchmove', onMove);
-		dE.removeEventListener('touchend', onEnd);
-		return false;
-	};
-
-	let onStart = (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-
-		if (dragging) { // missed mouseup out of window?
-			return onEnd(e);
-		}
-
-		let pos = getPosition(elem);
-		clientX = e.touches ? e.touches[0].clientX : e.clientX;
-		clientY = e.touches ? e.touches[0].clientY : e.clientY;
-		deltaX = pos.left - clientX;
-		deltaY = pos.top - clientY;
-		dragging = true;
-		started = false;
-		dE.addEventListener('mousemove', onMove);
-		dE.addEventListener('mouseup', onEnd);
-		dE.addEventListener('touchmove', onMove);
-		dE.addEventListener('touchend', onEnd);
-		requestAnimationFrame(redraw);
-		if (options.start) {
-			options.start(e, elem);
-		}
+		setPosition(elem, { left: clientX + deltaX, top: clientY + deltaY });
+		rafId = requestAnimationFrame(redraw);
 	};
 
 	options.handles.forEach((handle) => {
-		handle.addEventListener('mousedown', onStart);
-		handle.addEventListener('touchstart', onStart);
+		handle.style.touchAction = 'none'; // prevents scrolling while dragging on touch devices
+
+		handle.addEventListener('pointerdown', (e) => {
+			if (!e.isPrimary || e.button !== 0) {
+				return;
+			}
+			e.preventDefault();
+			e.stopPropagation();
+			handle.setPointerCapture(e.pointerId); // guarantees pointerup delivery even outside the window
+
+			let pos = getPosition(elem);
+			clientX = e.clientX;
+			clientY = e.clientY;
+			deltaX = pos.left - clientX;
+			deltaY = pos.top - clientY;
+			started = false;
+			if (options.start) {
+				options.start(e, elem);
+			}
+		});
+
+		handle.addEventListener('pointermove', (e) => {
+			if (!handle.hasPointerCapture(e.pointerId)) {
+				return;
+			}
+			if (!started) {
+				started = true;
+				if (options.draggedClass) {
+					elem.classList.add(options.draggedClass);
+				}
+				rafId = requestAnimationFrame(redraw);
+			}
+			clientX = e.clientX;
+			clientY = e.clientY;
+		});
+
+		let onEnd = (e) => {
+			if (!handle.hasPointerCapture(e.pointerId)) {
+				return;
+			}
+			cancelAnimationFrame(rafId);
+			if (started) {
+				if (options.draggedClass) {
+					elem.classList.remove(options.draggedClass);
+				}
+				if (options.stop) {
+					options.stop(e, elem);
+				}
+			}
+		};
+
+		handle.addEventListener('pointerup', onEnd);
+		handle.addEventListener('pointercancel', onEnd);
 
 		handle.addEventListener('click', (e) => {
 			if (started) {
@@ -696,4 +688,10 @@ let Tracy = window.Tracy = window.Tracy || {};
 Tracy.DebugPanel = Panel;
 Tracy.DebugBar = Bar;
 Tracy.Debug = Debug;
+Tracy.currentPanel = null; // the panel whose inline script is running
 Tracy.getAjaxHeader = () => requestId + '_' + ajaxCounter++;
+
+// dumps in the light DOM of the host page; the panel popup styles them by the bar sheet
+if (document.body?.id !== 'tracy-debug') {
+	Tracy.adoptStyleSheets(document, ['dump']);
+}

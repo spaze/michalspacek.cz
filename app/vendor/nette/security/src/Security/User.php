@@ -14,7 +14,6 @@ use function func_get_args;
 
 /**
  * User authentication and authorization.
- *
  * @property-read bool $loggedIn
  * @property-read ?IIdentity $identity
  * @property-read string|int|null $id
@@ -273,6 +272,7 @@ class User
 	 */
 	final public function getLogoutReason(): ?int
 	{
+		$this->loadStoredData();
 		return $this->logoutReason;
 	}
 

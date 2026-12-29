@@ -16,11 +16,11 @@ use function is_array, is_string;
 
 /**
  * Tracy extension for Nette DI.
- *
  * @property object{
  *     email: string|list<string>|null,
  *     fromEmail: string|null,
  *     emailSnooze: string|null,
+ *     reportExpiration: string|null,
  *     logSeverity: int|string|list<string>|null,
  *     editor: string|false|null,
  *     browser: string|null,
@@ -61,6 +61,7 @@ class TracyExtension extends Nette\DI\CompilerExtension
 			'email' => Expect::anyOf(Expect::email(), Expect::listOf('email'))->dynamic(),
 			'fromEmail' => Expect::email()->dynamic(),
 			'emailSnooze' => Expect::string()->dynamic(),
+			'reportExpiration' => Expect::string()->dynamic(),
 			'logSeverity' => Expect::anyOf(Expect::int(), $errorSeverityExpr, Expect::listOf($errorSeverity)),
 			'editor' => Expect::anyOf(Expect::string(), false, null)->dynamic(),
 			'browser' => Expect::string()->dynamic(),
@@ -87,14 +88,14 @@ class TracyExtension extends Nette\DI\CompilerExtension
 		$builder = $this->getContainerBuilder();
 
 		$builder->addDefinition($this->prefix('logger'))
-			->setClass(Tracy\ILogger::class)
-			->setFactory([Tracy\Debugger::class, 'getLogger']);
+			->setType(Tracy\ILogger::class)
+			->setCreator([Tracy\Debugger::class, 'getLogger']);
 
 		$builder->addDefinition($this->prefix('blueScreen'))
-			->setFactory([Tracy\Debugger::class, 'getBlueScreen']);
+			->setCreator([Tracy\Debugger::class, 'getBlueScreen']);
 
 		$builder->addDefinition($this->prefix('bar'))
-			->setFactory([Tracy\Debugger::class, 'getBar']);
+			->setCreator([Tracy\Debugger::class, 'getBar']);
 	}
 
 
@@ -133,6 +134,7 @@ class TracyExtension extends Nette\DI\CompilerExtension
 				XX,
 			'fromEmail' => 'if ($logger instanceof Tracy\Logger) $logger->fromEmail = ?',
 			'emailSnooze' => 'if ($logger instanceof Tracy\Logger) $logger->emailSnooze = ?',
+			'reportExpiration' => 'if ($logger instanceof Tracy\Logger) $logger->reportExpiration = ?',
 		];
 
 		foreach ($options as $key => $value) {
@@ -148,7 +150,7 @@ class TracyExtension extends Nette\DI\CompilerExtension
 			));
 		}
 
-		if ($config->netteMailer && $builder->getByType(Nette\Mail\IMailer::class)) {
+		if ($config->netteMailer && $builder->getByType(Nette\Mail\Mailer::class)) {
 			$params = [];
 			$params['fromEmail'] = $config->fromEmail;
 			if (class_exists(Nette\Http\Request::class)) {
@@ -163,7 +165,7 @@ class TracyExtension extends Nette\DI\CompilerExtension
 		if ($this->debugMode) {
 			foreach ($config->bar as $item) {
 				if (is_string($item) && str_starts_with($item, '@')) {
-					$item = new Statement(['@' . $builder::THIS_CONTAINER, 'getService'], [substr($item, 1)]);
+					$item = new Statement(['@' . $builder::ThisContainer, 'getService'], [substr($item, 1)]);
 				} elseif (is_string($item)) {
 					$item = new Statement($item);
 				}

@@ -10,7 +10,7 @@ namespace Nette\Loaders;
 use Nette;
 use Nette\Utils\{FileSystem, Helpers};
 use SplFileInfo;
-use function extension_loaded, function_exists, is_array, sprintf, strlen;
+use function extension_loaded, function_exists, is_array, ord, sprintf, strlen;
 
 
 /**
@@ -329,7 +329,7 @@ class RobotLoader
 
 		try {
 			$tokens = \PhpToken::tokenize($code, TOKEN_PARSE);
-		} catch (\ParseError $e) {
+		} catch (\CompileError $e) {
 			if ($this->reportParseErrors) {
 				$rp = new \ReflectionProperty($e, 'file');
 				$rp->setValue($e, $file);
@@ -339,7 +339,7 @@ class RobotLoader
 			$tokens = [];
 		}
 
-		foreach ($tokens as $token) {
+		foreach ($tokens as $pos => $token) {
 			switch ($token->id) {
 				case T_COMMENT:
 				case T_DOC_COMMENT:
@@ -376,14 +376,58 @@ class RobotLoader
 				$expected = null;
 			}
 
-			if ($token->text === '{') {
-				$level++;
-			} elseif ($token->text === '}') {
-				$level--;
+			switch ($token->id) {
+				case T_CURLY_OPEN:
+				case T_DOLLAR_OPEN_CURLY_BRACES:
+				case ord('{'):
+					$level++;
+					break;
+
+				case T_IF:
+				case T_FOR:
+				case T_FOREACH:
+				case T_WHILE:
+				case T_SWITCH:
+				case T_DECLARE:
+					$level += self::hasAlternativeSyntax($tokens, $pos) ? 1 : 0;
+					break;
+
+				case ord('}'):
+				case T_ENDIF:
+				case T_ENDFOR:
+				case T_ENDFOREACH:
+				case T_ENDWHILE:
+				case T_ENDSWITCH:
+				case T_ENDDECLARE:
+					$level--;
 			}
 		}
 
 		return $classes;
+	}
+
+
+	/**
+	 * Is the header of the control structure at the given position followed by a colon?
+	 * @param  \PhpToken[]  $tokens
+	 */
+	private static function hasAlternativeSyntax(array $tokens, int $pos): bool
+	{
+		$depth = 0;
+		do {
+			$token = $tokens[++$pos];
+			$depth += match ($token->id) {
+				ord('(') => 1,
+				ord(')') => -1,
+				default => 0,
+			};
+		} while ($depth || $token->isIgnorable());
+
+		do {
+			$token = $tokens[++$pos];
+		} while ($token->isIgnorable());
+
+		return $token->id === ord(':');
 	}
 
 
@@ -550,6 +594,6 @@ class RobotLoader
 	/** @return array{list<string>, list<string>, list<string>, list<string>, string} */
 	protected function generateCacheKey(): array
 	{
-		return [$this->ignoreDirs, $this->acceptFiles, $this->scanPaths, $this->excludeDirs, 'v2'];
+		return [$this->ignoreDirs, $this->acceptFiles, $this->scanPaths, $this->excludeDirs, 'v3'];
 	}
 }

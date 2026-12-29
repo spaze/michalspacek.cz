@@ -15,7 +15,6 @@ use function is_array;
 
 /**
  * Security extension for Nette DI.
- *
  * @property object{
  *     debugger: bool|null,
  *     users: array<string, string|array{password: string, roles?: string|list<string>, data?: array<string, mixed>}>,
@@ -132,11 +131,11 @@ class SecurityExtension extends Nette\DI\CompilerExtension
 				->setFactory(Nette\Security\Permission::class);
 
 			foreach ($config->roles as $role => $parents) {
-				$authorizator->addSetup('addRole', [$role, $parents]);
+				$authorizator->addSetup('addRole', [(string) $role, $parents]);
 			}
 
 			foreach ($config->resources as $resource => $parents) {
-				$authorizator->addSetup('addResource', [$resource, $parents]);
+				$authorizator->addSetup('addResource', [(string) $resource, $parents]);
 			}
 
 			foreach (['allow', 'deny'] as $type) {

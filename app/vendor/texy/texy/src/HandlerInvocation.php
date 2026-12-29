@@ -29,8 +29,7 @@ final class HandlerInvocation
 		array $args,
 	) {
 		$this->pos = count($this->handlers);
-		array_unshift($args, $this);
-		$this->args = $args;
+		$this->args = [$this, ...$args];
 	}
 
 
@@ -39,7 +38,7 @@ final class HandlerInvocation
 	 */
 	public function proceed(mixed ...$args): string|HtmlElement|null
 	{
-		if ($this->pos === 0) {
+		if ($this->pos <= 0) {
 			throw new \RuntimeException('No more handlers.');
 		}
 

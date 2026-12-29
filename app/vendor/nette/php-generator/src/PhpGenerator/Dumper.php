@@ -79,7 +79,6 @@ final class Dumper
 				: '\u{' . strtoupper(ltrim(dechex(self::utf8Ord($m[0])), '0')) . '}'),
 			$s,
 		);
-		$escaped = str_replace(['/*(n*/', '/*(f*/', '/*(c*/'], ['/\x2A(n*/', '/\x2A(f*/', '/\x2A(c*/'], $escaped); // tags of Helpers::tagName()
 		return $s === str_replace('\\\\', '\\', $escaped)
 			? "'" . preg_replace('#\'|\\\(?=[\'\\\]|$)#D', '\\\$0', $s) . "'"
 			: '"' . addcslashes($escaped, '"$') . '"';
@@ -208,9 +207,10 @@ final class Dumper
 	private function dumpLiteral(Literal $var, int $level): string
 	{
 		$s = $var->formatWith($this);
-		$s = str_replace(["\r\n", "\r"], "\n", $s);
-		$s = Nette\Utils\Strings::indent(trim($s), $level, $this->indentation);
-		return ltrim($s, $this->indentation);
+		$s = trim(str_replace(["\r\n", "\r"], "\n", $s));
+		return str_contains($s, "\n")
+			? ltrim(Helpers::indent($s, $this->indentation, $level))
+			: $s;
 	}
 
 

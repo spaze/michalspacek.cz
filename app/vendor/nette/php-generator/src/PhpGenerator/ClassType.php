@@ -21,7 +21,7 @@ final class ClassType extends ClassLike
 	use Traits\PropertiesAware;
 	use Traits\TraitsAware;
 
-	#[\Deprecated]
+	#[\Deprecated(since: '4.0.1')]
 	public const
 		TYPE_CLASS = 'class',
 		TYPE_INTERFACE = 'interface',
@@ -181,6 +181,8 @@ final class ClassType extends ClassLike
 		} elseif ($this->abstract && $this->final) {
 			throw new Nette\InvalidStateException("Class '$name' cannot be abstract and final at the same time.");
 		}
+
+		$this->validateMethods();
 	}
 
 
