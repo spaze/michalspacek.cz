@@ -10,7 +10,7 @@ return array(
     'Webmozart\\Assert\\' => array($vendorDir . '/webmozart/assert/src'),
     'Webauthn\\' => array($vendorDir . '/web-auth/webauthn-lib/src'),
     'Tracy\\' => array($vendorDir . '/tracy/tracy/src'),
-    'Texy\\' => array($vendorDir . '/texy/texy/src/Texy'),
+    'Texy\\' => array($vendorDir . '/texy/texy/src'),
     'Symfony\\Polyfill\\DeepClone\\' => array($vendorDir . '/symfony/polyfill-deepclone'),
     'Symfony\\Contracts\\Translation\\' => array($vendorDir . '/symfony/translation-contracts'),
     'Symfony\\Contracts\\Service\\' => array($vendorDir . '/symfony/service-contracts'),

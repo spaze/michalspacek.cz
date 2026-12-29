@@ -1294,16 +1294,16 @@
         },
         {
             "name": "nette/mail",
-            "version": "v4.2.4",
+            "version": "v4.2.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/mail.git",
-                "reference": "a7926b5e2b041a623f94f4c5147efa8454a157a7"
+                "reference": "85cf454defebf3aea20504adabf373624ae8c584"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/mail/zipball/a7926b5e2b041a623f94f4c5147efa8454a157a7",
-                "reference": "a7926b5e2b041a623f94f4c5147efa8454a157a7",
+                "url": "https://api.github.com/repos/nette/mail/zipball/85cf454defebf3aea20504adabf373624ae8c584",
+                "reference": "85cf454defebf3aea20504adabf373624ae8c584",
                 "shasum": ""
             },
             "require": {
@@ -1367,10 +1367,10 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/mail/issues",
-                "source": "https://github.com/nette/mail/tree/v4.2.4"
+                "source": "https://github.com/nette/mail/tree/v4.2.5"
             },
-            "time": "2026-12-16T18:11:27+00:00",
-            "published-time": "2026-12-16T18:12:43+00:00"
+            "time": "2026-12-28T20:27:02+00:00",
+            "published-time": "2026-12-28T20:30:17+00:00"
         },
         {
             "name": "nette/neon",
@@ -1444,19 +1444,20 @@
         },
         {
             "name": "nette/php-generator",
-            "version": "v4.2.5",
+            "version": "v4.2.6",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/php-generator.git",
-                "reference": "b12e0c7a10124c8695dc5bb5d5714403df62567b"
+                "reference": "c8370353122485f4c4bc87151abcf886c87013eb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/php-generator/zipball/b12e0c7a10124c8695dc5bb5d5714403df62567b",
-                "reference": "b12e0c7a10124c8695dc5bb5d5714403df62567b",
+                "url": "https://api.github.com/repos/nette/php-generator/zipball/c8370353122485f4c4bc87151abcf886c87013eb",
+                "reference": "c8370353122485f4c4bc87151abcf886c87013eb",
                 "shasum": ""
             },
             "require": {
+                "ext-tokenizer": "*",
                 "nette/utils": "^4.0.6",
                 "php": "8.1 - 8.6"
             },
@@ -1509,23 +1510,23 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/php-generator/issues",
-                "source": "https://github.com/nette/php-generator/tree/v4.2.5"
+                "source": "https://github.com/nette/php-generator/tree/v4.2.6"
             },
-            "time": "2026-12-16T17:34:06+00:00",
-            "published-time": "2026-12-16T17:35:22+00:00"
+            "time": "2026-12-28T18:11:39+00:00",
+            "published-time": "2026-12-28T18:22:15+00:00"
         },
         {
             "name": "nette/robot-loader",
-            "version": "v4.1.4",
+            "version": "v4.1.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/robot-loader.git",
-                "reference": "7198a7e9108b6dedb5929c78c68f68b087cbec7e"
+                "reference": "999f98b3f666651cb67c90cf224c190b77ae613b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/robot-loader/zipball/7198a7e9108b6dedb5929c78c68f68b087cbec7e",
-                "reference": "7198a7e9108b6dedb5929c78c68f68b087cbec7e",
+                "url": "https://api.github.com/repos/nette/robot-loader/zipball/999f98b3f666651cb67c90cf224c190b77ae613b",
+                "reference": "999f98b3f666651cb67c90cf224c190b77ae613b",
                 "shasum": ""
             },
             "require": {
@@ -1577,10 +1578,10 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/robot-loader/issues",
-                "source": "https://github.com/nette/robot-loader/tree/v4.1.4"
+                "source": "https://github.com/nette/robot-loader/tree/v4.1.5"
             },
-            "time": "2026-10-25T16:47:05+00:00",
-            "published-time": "2026-10-25T16:49:44+00:00"
+            "time": "2026-12-28T20:04:00+00:00",
+            "published-time": "2026-12-28T20:11:00+00:00"
         },
         {
             "name": "nette/routing",
@@ -1722,16 +1723,16 @@
         },
         {
             "name": "nette/security",
-            "version": "v3.2.8",
+            "version": "v3.2.9",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/security.git",
-                "reference": "3d2c67472fe41fc5c2f1719eae9d5e510bb57921"
+                "reference": "f7dde14e9098a3e13121a6c26f71119356d1d994"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/security/zipball/3d2c67472fe41fc5c2f1719eae9d5e510bb57921",
-                "reference": "3d2c67472fe41fc5c2f1719eae9d5e510bb57921",
+                "url": "https://api.github.com/repos/nette/security/zipball/f7dde14e9098a3e13121a6c26f71119356d1d994",
+                "reference": "f7dde14e9098a3e13121a6c26f71119356d1d994",
                 "shasum": ""
             },
             "require": {
@@ -1794,23 +1795,23 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/security/issues",
-                "source": "https://github.com/nette/security/tree/v3.2.8"
+                "source": "https://github.com/nette/security/tree/v3.2.9"
             },
-            "time": "2026-11-18T23:24:46+00:00",
-            "published-time": "2026-11-18T23:28:17+00:00"
+            "time": "2026-12-28T19:53:27+00:00",
+            "published-time": "2026-12-28T19:54:33+00:00"
         },
         {
             "name": "nette/utils",
-            "version": "v4.1.6",
+            "version": "v4.1.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/utils.git",
-                "reference": "6bf24518accf32cf845bca305e0b92078700fd01"
+                "reference": "08d394957db169a7295fcd455f63af200721610d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/utils/zipball/6bf24518accf32cf845bca305e0b92078700fd01",
-                "reference": "6bf24518accf32cf845bca305e0b92078700fd01",
+                "url": "https://api.github.com/repos/nette/utils/zipball/08d394957db169a7295fcd455f63af200721610d",
+                "reference": "08d394957db169a7295fcd455f63af200721610d",
                 "shasum": ""
             },
             "require": {
@@ -1860,36 +1861,29 @@
                 {
                     "name": "David Grudl",
                     "homepage": "https://davidgrudl.com"
-                },
-                {
-                    "name": "Nette Community",
-                    "homepage": "https://nette.org/contributors"
                 }
             ],
-            "description": "🛠  Nette Utils: lightweight utilities for string & array manipulation, image handling, safe JSON encoding/decoding, validation, slug or strong password generating etc.",
-            "homepage": "https://nette.org",
+            "description": "🛠 Nette Utils: small, well-tested helpers you would otherwise write yourself. Strings and arrays with UTF-8 in mind, safe JSON, images, validators, the file system and more.",
+            "homepage": "https://doc.nette.org/utils",
             "keywords": [
-                "array",
-                "core",
-                "datetime",
+                "arrays",
+                "filesystem",
+                "helpers",
                 "images",
                 "json",
                 "nette",
-                "paginator",
-                "password",
-                "slugify",
-                "string",
-                "unicode",
+                "slug",
+                "strings",
                 "utf-8",
-                "utility",
+                "utilities",
                 "validation"
             ],
             "support": {
                 "issues": "https://github.com/nette/utils/issues",
-                "source": "https://github.com/nette/utils/tree/v4.1.6"
+                "source": "https://github.com/nette/utils/tree/v4.1.7"
             },
-            "time": "2026-10-20T17:07:56+00:00",
-            "published-time": "2026-10-20T17:48:30+00:00"
+            "time": "2026-12-26T19:58:23+00:00",
+            "published-time": "2026-12-26T20:01:47+00:00"
         },
         {
             "name": "paragonie/constant_time_encoding",
@@ -4993,16 +4987,16 @@
         },
         {
             "name": "texy/texy",
-            "version": "v3.2.10",
+            "version": "v3.2.11",
             "source": {
                 "type": "git",
                 "url": "https://github.com/dg/texy.git",
-                "reference": "de19a96e4ea9093c312dbe605a775cc024a6d903"
+                "reference": "7503f8a61ee0fe8ff6bcbf6ab065084b8a5d271d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/dg/texy/zipball/de19a96e4ea9093c312dbe605a775cc024a6d903",
-                "reference": "de19a96e4ea9093c312dbe605a775cc024a6d903",
+                "url": "https://api.github.com/repos/dg/texy/zipball/7503f8a61ee0fe8ff6bcbf6ab065084b8a5d271d",
+                "reference": "7503f8a61ee0fe8ff6bcbf6ab065084b8a5d271d",
                 "shasum": ""
             },
             "require": {
@@ -5030,7 +5024,7 @@
             },
             "autoload": {
                 "psr-4": {
-                    "Texy\\": "src/Texy"
+                    "Texy\\": "src"
                 },
                 "classmap": [
                     "src/"
@@ -5061,32 +5055,34 @@
                 "wiki"
             ],
             "support": {
-                "source": "https://github.com/dg/texy/tree/v3.2.10"
+                "source": "https://github.com/dg/texy/tree/v3.2.11"
             },
-            "time": "2026-11-05T15:35:18+00:00",
-            "published-time": "2026-11-05T15:36:05+00:00"
+            "time": "2026-12-29T00:02:40+00:00",
+            "published-time": "2026-12-29T00:04:54+00:00"
         },
         {
             "name": "tracy/tracy",
-            "version": "v2.12.3",
+            "version": "v2.13.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/tracy.git",
-                "reference": "05919f5d793bc7eb938e5a9c1480495bb2385f97"
+                "reference": "ef1e6396062b7830fc6330f172096c2e1da60964"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/tracy/zipball/05919f5d793bc7eb938e5a9c1480495bb2385f97",
-                "reference": "05919f5d793bc7eb938e5a9c1480495bb2385f97",
+                "url": "https://api.github.com/repos/nette/tracy/zipball/ef1e6396062b7830fc6330f172096c2e1da60964",
+                "reference": "ef1e6396062b7830fc6330f172096c2e1da60964",
                 "shasum": ""
             },
             "require": {
                 "ext-json": "*",
                 "ext-session": "*",
+                "ext-tokenizer": "*",
                 "php": "8.2 - 8.6"
             },
             "conflict": {
-                "nette/di": "<3.0"
+                "nette/di": "<3.1",
+                "nette/mail": "<3.1"
             },
             "require-dev": {
                 "latte/latte": "^2.5 || ^3.0",
@@ -5103,7 +5099,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-master": "2.12-dev"
+                    "dev-master": "2.13-dev"
                 }
             },
             "autoload": {
@@ -5143,10 +5139,10 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/tracy/issues",
-                "source": "https://github.com/nette/tracy/tree/v2.12.3"
+                "source": "https://github.com/nette/tracy/tree/v2.13.0"
             },
-            "time": "2026-12-01T14:14:15+00:00",
-            "published-time": "2026-12-01T14:21:02+00:00"
+            "time": "2026-12-29T04:56:53+00:00",
+            "published-time": "2026-12-29T04:59:36+00:00"
         },
         {
             "name": "web-auth/cose-lib",
@@ -5243,7 +5239,7 @@
         },
         {
             "name": "web-auth/webauthn-lib",
-            "version": "5.4.1",
+            "version": "5.4.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/web-auth/webauthn-lib.git",
@@ -5312,7 +5308,7 @@
                 "webauthn"
             ],
             "support": {
-                "source": "https://github.com/web-auth/webauthn-lib/tree/5.4.1"
+                "source": "https://github.com/web-auth/webauthn-lib/tree/5.4.2"
             },
             "funding": [
                 {
@@ -5325,7 +5321,7 @@
                 }
             ],
             "time": "2026-12-25T14:25:48+00:00",
-            "published-time": "2026-12-25T20:09:59+00:00"
+            "published-time": "2026-12-27T18:12:37+00:00"
         },
         {
             "name": "webmozart/assert",

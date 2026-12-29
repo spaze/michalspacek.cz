@@ -15,8 +15,12 @@ use function is_array, strlen;
  */
 class BlockParser extends Parser
 {
+	/** how deep blocks can be nested, deeper content is only a paragraph */
+	public const MaxDepth = 100;
+
 	/** @var array<string, array{handler: \Closure(BlockParser, array<string>, string): (HtmlElement|string|null), pattern: string}> */
 	public array $patterns;
+	private static int $depth = 0;
 	private string $text;
 	private int $offset;
 
@@ -73,6 +77,16 @@ class BlockParser extends Parser
 
 
 	/**
+	 * Returns the position behind the last matched line.
+	 * @internal
+	 */
+	public function getOffset(): int
+	{
+		return $this->offset;
+	}
+
+
+	/**
 	 * Moves position back by specified number of lines.
 	 */
 	public function moveBackward(int $linesCount = 1): void
@@ -94,6 +108,21 @@ class BlockParser extends Parser
 	 * Parses text and appends results to parent element.
 	 */
 	public function parse(string $text): void
+	{
+		if (self::$depth >= self::MaxDepth) {
+			$this->patterns = [];
+		}
+
+		self::$depth++;
+		try {
+			$this->parseText($text);
+		} finally {
+			self::$depth--;
+		}
+	}
+
+
+	private function parseText(string $text): void
 	{
 		$this->texy->invokeHandlers('beforeBlockParse', [$this, &$text]);
 

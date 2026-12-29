@@ -186,17 +186,24 @@ class Dumper
 		$sent = true;
 
 		$nonceAttr = Helpers::getNonce(attr: true);
-		$s = (Debugger::$showBar ? '' : file_get_contents(__DIR__ . '/../assets/reset.css'))
-			. file_get_contents(__DIR__ . '/../assets/toggle.css')
-			. file_get_contents(__DIR__ . '/assets/dumper-light.css')
-			. file_get_contents(__DIR__ . '/assets/dumper-dark.css');
-		echo "<style{$nonceAttr}>", str_replace('</', '<\/', Helpers::minifyCss($s)), "</style>\n";
 
-		if (!Debugger::isEnabled() || !Debugger::$showBar) {
-			$s = '(function(){' . file_get_contents(__DIR__ . '/../assets/toggle.js') . '})();'
-				. '(function(){' . file_get_contents(__DIR__ . '/../assets/helpers.js') . '})();'
+		// class-scoped styles for the light DOM before <tracy-dump> elements are upgraded;
+		// reset.css is deliberately not included, it must not leak into the host page,
+		// and no layer is used, so that unlayered host rules do not beat it
+		$s = file_get_contents(__DIR__ . '/../assets/toggle.css')
+			. file_get_contents(__DIR__ . '/assets/dumper.css');
+		echo "<style class=\"tracy-dump-style\"{$nonceAttr}>", str_replace('</', '<\/', Helpers::minifyCss($s)), "</style>\n";
+
+		if (!Debugger::isEnabled() || !Debugger::$showBar) { // otherwise the deferred loader provides the registry & scripts
+			$css = '@layer tracy-base, tracy-components;@layer tracy-base{'
+				. file_get_contents(__DIR__ . '/../assets/reset.css') . $s . '}';
+			$s = '(function(){' . file_get_contents(__DIR__ . '/../assets/helpers.js') . '})();'
+				. '(function(){' . file_get_contents(__DIR__ . '/../assets/toggle.js') . '})();'
 				. '(function(){' . file_get_contents(__DIR__ . '/../Dumper/assets/dumper.js') . '})();';
-			echo "<script{$nonceAttr}>", str_replace(['<!--', '</s'], ['<\!--', '<\/s'], Helpers::minifyJs($s)), "</script>\n";
+			$s = 'window.Tracy = window.Tracy || {};' // the registry is filled before dumper.js upgrades any <tracy-dump>
+				. 'Tracy.css = Object.assign(Tracy.css || {}, {shared: ' . Helpers::jsonEncode(Helpers::minifyCss($css), inScript: true) . '});'
+				. Helpers::minifyJs($s);
+			echo "<script{$nonceAttr}>", str_replace(['<!--', '</s'], ['<\!--', '<\/s'], $s), "</script>\n";
 		}
 	}
 
@@ -213,7 +220,7 @@ class Dumper
 		$describer->maxItems = (int) ($options[self::ITEMS] ?? $describer->maxItems);
 		$describer->debugInfo = (bool) ($options[self::DEBUGINFO] ?? $describer->debugInfo);
 		$describer->scrubber = $options[self::SCRUBBER] ?? $describer->scrubber;
-		$describer->keysToHide = array_flip(array_map(strtolower(...), $options[self::KEYS_TO_HIDE] ?? []));
+		$describer->keysToHide = self::prepareKeysToHide($options[self::KEYS_TO_HIDE] ?? []);
 		$describer->resourceExposers = ($options['resourceExporters'] ?? []) + self::$resources;
 		$describer->objectExposers = ($options[self::OBJECT_EXPORTERS] ?? []) + self::$objectExporters;
 		$describer->enumProperties = self::$enumProperties;
@@ -242,6 +249,24 @@ class Dumper
 		$renderer->classLocation = !(~$location & self::LOCATION_CLASS);
 		$renderer->theme = ($options[self::THEME] ?? $renderer->theme) ?: null;
 		$renderer->hash = $options[self::HASH] ?? true;
+	}
+
+
+	/**
+	 * Adds both names of an HTTP header (X-Token and HTTP_X_TOKEN) to each key.
+	 * @param  array<string|int>  $keys
+	 * @return array<string, int>
+	 */
+	private static function prepareKeysToHide(array $keys): array
+	{
+		$res = [];
+		foreach ($keys as $key) {
+			$key = strtolower((string) $key);
+			$header = strtr(preg_replace('#^http_#', '', $key), '_', '-');
+			array_push($res, $key, $header, 'http_' . strtr($header, '-', '_'));
+		}
+
+		return array_flip($res);
 	}
 
 

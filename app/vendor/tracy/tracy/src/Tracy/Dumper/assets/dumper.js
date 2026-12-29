@@ -15,6 +15,8 @@ const
 	HINT_CTRL = 'Ctrl-Click to open in editor',
 	HINT_ALT = 'Alt-Click to expand/collapse all child nodes';
 
+const hoverRoots = new WeakSet;
+
 class Dumper {
 	static init(context) {
 		// full lazy
@@ -48,15 +50,26 @@ class Dumper {
 			// <meta> must be left for debug bar panel content
 		});
 
+		// toggles rendered on the server are <span>s without a tabindex
+		(context || document).querySelectorAll('.tracy-dump .tracy-toggle:not([tabindex])').forEach((el) => {
+			el.tabIndex = 0;
+		});
+
+		let root = context ? context.getRootNode() : document;
+		if (!hoverRoots.has(root)) {
+			hoverRoots.add(root);
+			initHover(root);
+		}
+
 		if (Dumper.inited) {
 			return;
 		}
 		Dumper.inited = true;
 
 		document.documentElement.addEventListener('click', (e) => {
-			let el;
+			let el, target = Tracy.retarget(e);
 			// enables <span data-tracy-href=""> & ctrl or cmd key
-			if ((e.ctrlKey || e.metaKey) && (el = e.target.closest('[data-tracy-href]'))) {
+			if ((e.ctrlKey || e.metaKey) && (el = target.closest('[data-tracy-href]'))) {
 				location.href = el.getAttribute('data-tracy-href');
 				return false;
 			}
@@ -64,9 +77,9 @@ class Dumper {
 		});
 
 		document.documentElement.addEventListener('tracy-beforetoggle', (e) => {
-			let el;
+			let el, target = Tracy.retarget(e);
 			// initializes lazy <span data-tracy-dump> inside <pre data-tracy-snapshot>
-			if ((el = e.target.closest('[data-tracy-snapshot]'))) {
+			if ((el = target.closest('[data-tracy-snapshot]'))) {
 				let snapshot = JSON.parse(el.getAttribute('data-tracy-snapshot'));
 				el.removeAttribute('data-tracy-snapshot');
 				el.querySelectorAll('[data-tracy-dump]').forEach((toggler) => {
@@ -80,7 +93,8 @@ class Dumper {
 		});
 
 		document.documentElement.addEventListener('tracy-toggle', (e) => {
-			if (!e.target.matches('.tracy-dump *')) {
+			let target = Tracy.retarget(e);
+			if (!target.matches('.tracy-dump *')) {
 				return;
 			}
 
@@ -93,12 +107,12 @@ class Dumper {
 
 			} else if (origE && origE.altKey && cont.querySelector('.tracy-toggle')) { // triggered by alt key
 				if (e.detail.collapsed) { // reopen
-					e.target.classList.toggle('tracy-collapsed', false);
+					target.classList.toggle('tracy-collapsed', false);
 					cont.classList.toggle('tracy-collapsed', false);
 					e.detail.collapsed = false;
 				}
 
-				let expand = e.target.tracyAltExpand = !e.target.tracyAltExpand;
+				let expand = target.tracyAltExpand = !target.tracyAltExpand;
 				toggleChildren(cont, expand ? {} : false);
 			}
 
@@ -106,42 +120,46 @@ class Dumper {
 		});
 
 		document.documentElement.addEventListener('animationend', (e) => {
+			let target = Tracy.retarget(e);
 			if (e.animationName === 'tracy-dump-flash') {
-				e.target.classList.toggle('tracy-dump-flash', false);
-			}
-		});
-
-		document.addEventListener('mouseover', (e) => {
-			if (!e.target.matches('.tracy-dump *')) {
-				return;
-			}
-
-			let el;
-
-			if (e.target.matches('.tracy-dump-hash') && (el = e.target.closest('tracy-div'))) {
-				el.querySelectorAll('.tracy-dump-hash').forEach((el) => {
-					if (el.textContent === e.target.textContent) {
-						el.classList.add('tracy-dump-highlight');
-					}
-				});
-				return;
-			}
-
-			if ((el = e.target.closest('.tracy-toggle')) && !el.title) {
-				el.title = HINT_ALT;
-			}
-		});
-
-		document.addEventListener('mouseout', (e) => {
-			if (e.target.matches('.tracy-dump-hash')) {
-				document.querySelectorAll('.tracy-dump-hash.tracy-dump-highlight').forEach((el) => {
-					el.classList.remove('tracy-dump-highlight');
-				});
+				target.classList.toggle('tracy-dump-flash', false);
 			}
 		});
 
 		Tracy.Toggle.init();
 	}
+}
+
+
+// mouseover & mouseout between two elements of one shadow tree never leave it, so each root listens on its own
+function initHover(root) {
+	root.addEventListener('mouseover', (e) => {
+		if (!e.target.matches('.tracy-dump *')) {
+			return;
+		}
+
+		if (e.target.matches('.tracy-dump-hash')) {
+			root.querySelectorAll('.tracy-dump-hash').forEach((el) => {
+				if (el.textContent === e.target.textContent) {
+					el.classList.add('tracy-dump-highlight');
+				}
+			});
+			return;
+		}
+
+		let el;
+		if ((el = e.target.closest('.tracy-toggle')) && !el.title) {
+			el.title = HINT_ALT;
+		}
+	});
+
+	root.addEventListener('mouseout', (e) => {
+		if (e.target.matches('.tracy-dump-hash')) {
+			root.querySelectorAll('.tracy-dump-hash.tracy-dump-highlight').forEach((el) => {
+				el.classList.remove('tracy-dump-highlight');
+			});
+		}
+	});
 }
 
 
@@ -215,7 +233,7 @@ function build(data, repository, collapsed, parentIds, keyType) {
 		if (count) {
 			let collapsed = count >= COLLAPSE_COUNT;
 			return createEl(null, null, [
-				createEl('span', { class: collapsed ? 'tracy-toggle tracy-collapsed' : 'tracy-toggle' }, ['string']),
+				createEl('span', { class: collapsed ? 'tracy-toggle tracy-collapsed' : 'tracy-toggle', tabindex: 0 }, ['string']),
 				'\n',
 				createEl(
 					'div',
@@ -279,7 +297,7 @@ function build(data, repository, collapsed, parentIds, keyType) {
 		}
 
 		collapsed = collapsed === true || data.collapsed || (data.items && data.items.length >= collapseCount);
-		let toggle = createEl('span', { class: collapsed ? 'tracy-toggle tracy-collapsed' : 'tracy-toggle' }, span);
+		let toggle = createEl('span', { class: collapsed ? 'tracy-toggle tracy-collapsed' : 'tracy-toggle', tabindex: 0 }, span);
 
 		return createEl(null, null, [
 			toggle,
@@ -335,7 +353,7 @@ function createEl(el, attrs, content) {
 	}
 
 	if (content && content.html !== undefined) {
-		el.innerHTML = content.html;
+		el.innerHTML = Tracy.trusted.html(content.html);
 		return el;
 	}
 
@@ -388,6 +406,32 @@ function UnknownEntityException() {}
 
 let Tracy = window.Tracy = window.Tracy || {};
 Tracy.Dumper = Tracy.Dumper || Dumper;
+
+if (!customElements.get('tracy-dump')) {
+	customElements.define('tracy-dump', class extends HTMLElement {
+		connectedCallback() {
+			if (this.shadowRoot) {
+				return;
+			}
+			if (document.readyState === 'loading') { // parser-created element may not have its children yet
+				document.addEventListener('DOMContentLoaded', () => this.connectedCallback(), { once: true });
+				return;
+			}
+
+			let shadow = this.attachShadow({ mode: 'open' });
+			Tracy.adoptStyleSheets(shadow, ['shared']);
+
+			// move only non-style/script children into shadow root
+			Array.from(this.childNodes).forEach((child) => {
+				if (child.nodeType !== 1 || (child.tagName !== 'STYLE' && child.tagName !== 'SCRIPT')) {
+					shadow.appendChild(child);
+				}
+			});
+
+			Tracy.Dumper.init(shadow);
+		}
+	});
+}
 
 function init() {
 	Tracy.Dumper.init();

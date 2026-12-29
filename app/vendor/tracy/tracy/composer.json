@@ -13,7 +13,8 @@
 	"require": {
 		"php": "8.2 - 8.6",
 		"ext-session": "*",
-		"ext-json": "*"
+		"ext-json": "*",
+		"ext-tokenizer": "*"
 	},
 	"require-dev": {
 		"nette/utils": "^3.0 || ^4.0",
@@ -28,7 +29,8 @@
 		"nette/phpstan-rules": "^1.0"
 	},
 	"conflict": {
-		"nette/di": "<3.0"
+		"nette/di": "<3.1",
+		"nette/mail": "<3.1"
 	},
 	"autoload": {
 		"classmap": ["src"],
@@ -45,7 +47,7 @@
 	},
 	"extra": {
 		"branch-alias": {
-			"dev-master": "2.12-dev"
+			"dev-master": "2.13-dev"
 		}
 	},
 	"config": {

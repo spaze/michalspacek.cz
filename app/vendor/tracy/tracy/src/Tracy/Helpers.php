@@ -239,6 +239,26 @@ class Helpers
 	}
 
 
+	/**
+	 * Converts a non-negative time interval like '2 days' or a number of seconds to seconds.
+	 * @internal
+	 */
+	public static function parseInterval(string|int $value): int
+	{
+		if (is_numeric($value)) {
+			$interval = (int) $value;
+		} elseif (($time = strtotime($value, $now = time())) !== false) {
+			$interval = $time - $now;
+		}
+
+		if (!isset($interval) || $interval < 0) {
+			throw new \InvalidArgumentException("Invalid time interval '$value'.");
+		}
+
+		return $interval;
+	}
+
+
 	/** @internal */
 	public static function improveException(\Throwable $e): void
 	{
@@ -429,11 +449,14 @@ class Helpers
 	}
 
 
-	/** @internal */
+	/**
+	 * Returns the nonce of the Content Security Policy being sent, or null if there is none.
+	 * With $attr, returns the whole attribute for <script> and <style>.
+	 */
 	public static function getNonce(bool $attr = false): ?string
 	{
 		return preg_match(
-			'#^Content-Security-Policy(?:-Report-Only)?:.*\sscript-src(?:-elem)?\s+(?:[^;]+\s)?\'nonce-([\w+/]+=*)\'#mi',
+			'#^Content-Security-Policy(?:-Report-Only)?:.*\sscript-src(?:-elem)?\s+(?:[^;]+\s)?\'nonce-([\w+/-]+=*)\'#mi',
 			implode("\n", headers_list()),
 			$m,
 		)

@@ -8,7 +8,7 @@
 namespace Nette\Security;
 
 use Nette;
-use function is_array, is_string;
+use function count, is_array, is_string;
 
 
 /**
@@ -38,6 +38,12 @@ class Permission implements Authorizator
 		],
 		'byResource' => [],
 	];
+
+	/** @var array<string, true>  queries already reported by warnAboutPrecedence() */
+	private array $reported = [];
+
+	/** Is there a deny rule other than the default one? */
+	private bool $denying = false;
 
 	private string|Role|null $queriedRole = null;
 	private string|Resource|null $queriedResource = null;
@@ -114,7 +120,7 @@ class Permission implements Authorizator
 	 */
 	public function getRoles(): array
 	{
-		return array_keys($this->roles);
+		return array_map(strval(...), array_keys($this->roles));
 	}
 
 
@@ -125,7 +131,7 @@ class Permission implements Authorizator
 	public function getRoleParents(string $role): array
 	{
 		$this->checkRole($role);
-		return array_keys($this->roles[$role]['parents']);
+		return array_map(strval(...), array_keys($this->roles[$role]['parents']));
 	}
 
 
@@ -146,7 +152,7 @@ class Permission implements Authorizator
 		}
 
 		foreach ($this->roles[$role]['parents'] as $parent => $foo) {
-			if ($this->roleInheritsFrom($parent, $inherit)) {
+			if ($this->roleInheritsFrom((string) $parent, $inherit)) {
 				return true;
 			}
 		}
@@ -157,7 +163,6 @@ class Permission implements Authorizator
 
 	/**
 	 * Removes the Role from the list.
-	 *
 	 * @throws Nette\InvalidStateException
 	 */
 	public function removeRole(string $role): static
@@ -203,7 +208,6 @@ class Permission implements Authorizator
 
 	/**
 	 * Adds a Resource to the list.
-	 *
 	 * @throws Nette\InvalidArgumentException
 	 * @throws Nette\InvalidStateException
 	 */
@@ -260,14 +264,13 @@ class Permission implements Authorizator
 	 */
 	public function getResources(): array
 	{
-		return array_keys($this->resources);
+		return array_map(strval(...), array_keys($this->resources));
 	}
 
 
 	/**
 	 * Returns true if $resource inherits from $inherit. If $onlyParent is true,
 	 * then $resource must inherit directly from $inherit.
-	 *
 	 * @throws Nette\InvalidStateException
 	 */
 	public function resourceInheritsFrom(string $resource, string $inherit, bool $onlyParent = false): bool
@@ -300,7 +303,6 @@ class Permission implements Authorizator
 
 	/**
 	 * Removes a Resource and all of its children.
-	 *
 	 * @throws Nette\InvalidStateException
 	 */
 	public function removeResource(string $resource): static
@@ -313,7 +315,7 @@ class Permission implements Authorizator
 		}
 
 		foreach ($this->resources[$resource]['children'] as $child => $foo) {
-			$this->removeResource($child);
+			$this->removeResource((string) $child);
 		}
 
 		unset($this->resources[$resource], $this->rules['byResource'][$resource]);
@@ -463,6 +465,7 @@ class Permission implements Authorizator
 		}
 
 		if ($toAdd) { // add to the rules
+			$this->denying = $this->denying || $type === self::Deny;
 			foreach ($resources as $resource) {
 				foreach ($roles as $role) {
 					$rules = &$this->getRules($resource, $role, create: true);
@@ -531,7 +534,6 @@ class Permission implements Authorizator
 	 * The highest priority parent (i.e., the parent most recently added) is checked first,
 	 * and its respective parents are checked similarly before the lower-priority parents of
 	 * the Role are checked.
-	 *
 	 * @throws Nette\InvalidStateException
 	 */
 	public function isAllowed(
@@ -562,6 +564,7 @@ class Permission implements Authorizator
 				$this->checkResource($resource);
 			}
 
+			$resourceId = $resource;
 			do {
 				// depth-first search on $role if it is not 'allRoles' pseudo-parent
 				if (
@@ -574,7 +577,7 @@ class Permission implements Authorizator
 				if ($privilege === self::All) {
 					if ($rules = $this->getRules($resource, self::All)) { // look for rule on 'allRoles' psuedo-parent
 						foreach ($rules['byPrivilege'] as $privilege2 => $rule) {
-							if (($result = $this->getRuleType($resource, null, $privilege2)) === self::Deny) {
+							if (($result = $this->getRuleType($resource, null, (string) $privilege2)) === self::Deny) {
 								break 2;
 							}
 						}
@@ -592,6 +595,10 @@ class Permission implements Authorizator
 				assert(is_string($resource));
 				$resource = $this->resources[$resource]['parent']; // try next Resource
 			} while (true);
+
+			if ($this->denying && $role !== null && $this->roles[$role]['parents']) {
+				$this->warnAboutPrecedence($role, $resourceId, $privilege, $result);
+			}
 
 			return $result;
 
@@ -642,7 +649,7 @@ class Permission implements Authorizator
 			if ($all) {
 				if ($rules = $this->getRules($resource, $role)) {
 					foreach ($rules['byPrivilege'] as $privilege2 => $rule) {
-						if ($this->getRuleType($resource, $role, $privilege2) === self::Deny) {
+						if ($this->getRuleType($resource, $role, (string) $privilege2) === self::Deny) {
 							return self::Deny;
 						}
 					}
@@ -662,7 +669,92 @@ class Permission implements Authorizator
 
 			$visited[$role] = true;
 			foreach ($this->roles[$role]['parents'] as $parent => $foo) {
-				$stack[] = $parent;
+				$stack[] = (string) $parent;
+			}
+		}
+
+		return null;
+	}
+
+
+	/**
+	 * Warns once when nette/security 4.0, where a rule of a role takes precedence over those it inherits, answers differently.
+	 */
+	private function warnAboutPrecedence(string $role, ?string $resource, ?string $privilege, bool $result): void
+	{
+		$args = implode(', ', array_map(fn($name) => $name === null ? 'null' : "'$name'", [$role, $resource, $privilege]));
+		if (isset($this->reported[$args])) {
+			return;
+		}
+
+		$resources = [$parent = $resource];
+		while ($parent !== null) {
+			$resources[] = $parent = $this->resources[$parent]['parent'];
+		}
+
+		try {
+			[$type, $level] = $this->findRule($this->getRoleLine($role), $resources, $privilege) ?? [null, count($resources)];
+			[$type] = $this->findRule([self::All], array_slice($resources, 0, $level), $privilege) ?? [$type, null];
+		} catch (\Throwable) { // an assertion that has not been called so far may fail
+			return;
+		}
+
+		if ($type !== $result) {
+			$this->reported[$args] = true;
+			[$now, $then, $state] = $result ? ['allow', 'deny', 'allowed'] : ['deny', 'allow', 'denied'];
+			trigger_error(
+				"Role '$role' is $state " . ($privilege === null ? 'all privileges' : "'$privilege'")
+				. ' on ' . ($resource === null ? 'all resources' : "'$resource'")
+				. " by an inherited rule, but nette/security 4.0 will $then it."
+				. " Add \$acl->$then($args) to $then it now, or \$acl->$now($args) to keep it $state."
+				. ' See https://doc.nette.org/security/upgrading#toc-acl',
+				E_USER_DEPRECATED,
+			);
+		}
+	}
+
+
+	/**
+	 * Returns the Role followed by its ancestors, each of them after all the Roles that inherit from it,
+	 * the parent most recently added first.
+	 * @param  list<string>  $line
+	 * @return list<string>
+	 */
+	private function getRoleLine(string $role, array $line = []): array
+	{
+		foreach ($this->getRoleParents($role) as $parent) {
+			if (!in_array($parent, $line, true)) {
+				$line = $this->getRoleLine($parent, $line);
+			}
+		}
+
+		return [$role, ...$line];
+	}
+
+
+	/**
+	 * Finds the first rule of the Roles, each searched on all the Resources.
+	 * @param  list<?string>  $roles
+	 * @param  list<?string>  $resources
+	 * @return ?array{bool, int}  type of the rule and the index of its Resource
+	 */
+	private function findRule(array $roles, array $resources, ?string $privilege): ?array
+	{
+		foreach ($roles as $role) {
+			foreach ($resources as $level => $resource) {
+				if ($privilege === self::All) {
+					foreach ($this->getRules($resource, $role)['byPrivilege'] ?? [] as $privilege2 => $foo) {
+						if ($this->getRuleType($resource, $role, (string) $privilege2) === self::Deny) {
+							return [self::Deny, $level];
+						}
+					}
+				}
+
+				$type = ($privilege === self::All ? null : $this->getRuleType($resource, $role, $privilege))
+					?? $this->getRuleType($resource, $role, self::All);
+				if ($type !== null) {
+					return [$type, $level];
+				}
 			}
 		}
 
