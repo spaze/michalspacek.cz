@@ -35,7 +35,6 @@ final class ValidationResultTemplateParametersTest extends TestCase
 		$params->errorMessage = null;
 		$params->expiresInDays = 123;
 		$params->contents = null;
-		$params->isTruncated = false;
 		$params->signed = null;
 		$params->url = 'https://host.example/.well-known/security.txt';
 		$params->displayUrl = null;
@@ -62,7 +61,6 @@ final class ValidationResultTemplateParametersTest extends TestCase
 		Assert::null($params->errorMessage);
 		Assert::same(123, $params->expiresInDays);
 		Assert::null($params->contents);
-		Assert::false($params->isTruncated);
 		Assert::null($params->signed);
 		Assert::same('https://host.example/.well-known/security.txt', $params->url);
 		Assert::null($params->displayUrl);

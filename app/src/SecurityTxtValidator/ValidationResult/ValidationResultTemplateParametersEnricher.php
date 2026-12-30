@@ -161,7 +161,6 @@ final readonly class ValidationResultTemplateParametersEnricher
 		$template->contents = $this->strings->addLineNumbersAndWhitespaceMarkers($contents, 'line', 'number', 'marker');
 		$template->signed = $checkHostResult->getSecurityTxt()->getSignatureVerifyResult();
 		$template->signingKeyUrl = $template->signed === null ? null : $this->keyserver->getLookupUrl($template->signed->getKeyFingerprint());
-		$template->isTruncated = $checkHostResult->getFetchResult()->isTruncated();
 		$finalUrl = new SecurityTxtPrintableValue($checkHostResult->getFinalUrl())->render();
 		$template->url = $finalUrl;
 		$template->displayUrl = $this->strings->addWordBreaks($finalUrl);
@@ -189,7 +188,6 @@ final readonly class ValidationResultTemplateParametersEnricher
 		$template->contents = $this->strings->addLineNumbersAndWhitespaceMarkers($contents, 'line', 'number', 'marker');
 		$template->signed = $parseStringResult->getSecurityTxt()->getSignatureVerifyResult();
 		$template->signingKeyUrl = $template->signed === null ? null : $this->keyserver->getLookupUrl($template->signed->getKeyFingerprint());
-		$template->isTruncated = false;
 		$lines = $this->splitLines->splitLines($contents);
 		$template->lineIssues = $this->getLineIssues($parseStringResult, fn(int $lineNr): ?string => $lines[$lineNr - 1] ?? null);
 		$template->fileErrors = array_map($this->createIssue(...), $parseStringResult->getFileErrors());
