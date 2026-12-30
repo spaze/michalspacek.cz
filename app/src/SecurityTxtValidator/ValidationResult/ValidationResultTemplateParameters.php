@@ -28,7 +28,6 @@ final class ValidationResultTemplateParameters extends LayoutTemplateParameters
 	public ?Html $errorMessage = null;
 	public ?int $expiresInDays = null;
 	public ?Html $contents = null;
-	public bool $isTruncated = false;
 	public ?SecurityTxtSignatureVerifyResult $signed = null;
 
 	public ?string $signingKeyUrl = null;

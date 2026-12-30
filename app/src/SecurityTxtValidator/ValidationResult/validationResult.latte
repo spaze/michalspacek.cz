@@ -1,7 +1,4 @@
 {templateType MichalSpacekCz\SecurityTxtValidator\ValidationResult\ValidationResultTemplateParameters}
-<div class="container message warning" n:if="$isTruncated">
-	<p>{icon scissors} The file contents have been truncated, the validation result may be incorrect</p>
-</div>
 <div class="container message error" n:if="$errorMessage !== null">
 	<p>{icon exclamation-triangle} {$errorMessage}</p>
 </div>
