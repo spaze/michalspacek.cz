@@ -192,7 +192,6 @@ final class SecurityTxtValidatorLambdaFetchTest extends TestCase
 		$result = $response->getFetchResult();
 		Assert::same($contents, $result->getContents());
 		Assert::same(self::FILE_URL, $result->getFinalUrl()->toAsciiString());
-		Assert::false($result->isTruncated());
 		Assert::same('3.0.0', $response->getFetcherVersion()->getVersion());
 		Assert::same('v3.0.0', $response->getFetcherVersion()->getReference());
 	}

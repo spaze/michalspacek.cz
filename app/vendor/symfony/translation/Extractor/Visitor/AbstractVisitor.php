@@ -37,6 +37,10 @@ abstract class AbstractVisitor
 
     protected function addMessageToCatalogue(string $message, ?string $domain, int $line): void
     {
+        if ('' === $message) {
+            return;
+        }
+
         $domain ??= 'messages';
         $this->catalogue->set($message, $this->messagePrefix.$message, $domain);
         $metadata = $this->catalogue->getMetadata($message, $domain) ?? [];
@@ -99,7 +103,7 @@ abstract class AbstractVisitor
             }
         }
 
-        return array_values(array_unique(array_filter(array_merge(...$argumentValues))));
+        return array_values(array_unique(array_filter(array_merge(...$argumentValues), static fn (string $value) => '' !== $value)));
     }
 
     /**
@@ -175,7 +179,7 @@ abstract class AbstractVisitor
             return $this->resolvedValues[$node] = array_values(array_unique(array_merge(...$values)));
         }
 
-        if ($node instanceof Node\Expr\ClassConstFetch) {
+        if ($node instanceof Node\Expr\ClassConstFetch && $node->class instanceof Node\Name && $node->name instanceof Node\Identifier) {
             try {
                 $reflection = new \ReflectionClass($node->class->toString());
                 $constant = $reflection->getReflectionConstant($node->name->toString());

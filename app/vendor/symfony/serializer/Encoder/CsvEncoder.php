@@ -82,7 +82,16 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
         } else {
             if ($data instanceof \Traversable) {
                 // Generators can only be iterated once — convert to array to allow multiple traversals
-                $data = iterator_to_array($data);
+                $iterator = $data;
+                $data = [];
+                foreach ($iterator as $key => $value) {
+                    // "yield from" can restart the numbering of the rows
+                    if (\is_int($key) && \array_key_exists($key, $data) && array_is_list($data)) {
+                        $data[] = $value;
+                    } else {
+                        $data[$key] = $value;
+                    }
+                }
             }
             // Sequential arrays of arrays are considered as collections
             $i = 0;
@@ -119,7 +128,7 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
             unset($value);
             $headers = array_keys($headers);
         } else {
-            $headers = array_merge(array_values($headers), array_diff($this->extractHeaders($data), $headers));
+            $headers = array_unique(array_merge(array_values($headers), $this->extractHeaders($data)));
         }
         $endOfLine = $context[self::END_OF_LINE] ?? $this->defaultContext[self::END_OF_LINE];
 
@@ -132,12 +141,21 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                     }
                 }
             }
-            fputcsv($handle, $headerRow, $delimiter, $enclosure, '', $endOfLine);
         }
 
-        $headers = array_fill_keys($headers, '');
-        foreach ($data as $row) {
-            fputcsv($handle, array_replace($headers, $row), $delimiter, $enclosure, '', $endOfLine);
+        // fputcsv() can return a positive byte count even when only part of the row was written.
+        set_error_handler(static fn ($type, $message) => throw new NotEncodableValueException($message), \E_NOTICE | \E_WARNING);
+        try {
+            if (isset($headerRow)) {
+                fputcsv($handle, $headerRow, $delimiter, $enclosure, '', $endOfLine);
+            }
+
+            $headers = array_fill_keys($headers, '');
+            foreach ($data as $row) {
+                fputcsv($handle, array_replace($headers, $row), $delimiter, $enclosure, '', $endOfLine);
+            }
+        } finally {
+            restore_error_handler();
         }
 
         rewind($handle);
@@ -163,7 +181,9 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
     public function decode(string $data, string $format, array $context = []): mixed
     {
         $handle = fopen('php://temp', 'r+');
-        fwrite($handle, $data);
+        if (\strlen($data) !== @fwrite($handle, $data)) {
+            throw new NotEncodableValueException('Failed to write CSV data to the temporary stream.');
+        }
         rewind($handle);
 
         if (str_starts_with($data, self::UTF8_BOM)) {
@@ -173,6 +193,7 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
         $headers = null;
         $nbHeaders = 0;
         $headerCount = [];
+        $parentPaths = [];
         $result = [];
         $levelBudget = self::MAX_LEVELS_PER_BYTE * \strlen($data);
         $arrayBudget = self::MAX_ARRAYS_PER_BYTE * \strlen($data);
@@ -198,10 +219,15 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                         }
                     }
                 } else {
+                    $names = [];
                     foreach ($cols as $col) {
                         $header = explode($keySeparator, $col ?? '', self::MAX_HEADER_DEPTH + 1);
                         if (\count($header) > self::MAX_HEADER_DEPTH) {
                             throw new NotEncodableValueException(\sprintf('CSV headers cannot be nested more than %d levels deep.', self::MAX_HEADER_DEPTH));
+                        }
+                        foreach ($header as $j => $name) {
+                            // equal names share one string, so that comparing long names takes no time when reading the rows
+                            $header[$j] = $names[$name] ??= $name;
                         }
                         $headers[] = $header;
                         $headerCount[] = \count($header);
@@ -211,7 +237,7 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                 }
             }
 
-            $item = [];
+            $item = $emptyParents = [];
             for ($i = 0; ($i < $nbCols) && ($i < $nbHeaders); ++$i) {
                 $depth = $headerCount[$i];
                 if (0 > $levelBudget -= $depth) {
@@ -228,7 +254,17 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
 
                     $isLeaf = $j === $depth - 1;
                     if (isset($arr[$headerName]) && $isLeaf === \is_array($arr[$headerName])) {
-                        throw new NotEncodableValueException(\sprintf('CSV header "%s" cannot be both a value and a nested array.', $headerName));
+                        if ('' !== ($isLeaf ? $cols[$i] : $arr[$headerName])) {
+                            throw new NotEncodableValueException(\sprintf('CSV header "%s" cannot be both a value and a nested array.', $headerName));
+                        }
+
+                        // the encoder writes both columns when the value is null in some rows and nested in others
+                        $parentPaths[$i] ??= implode($keySeparator, \array_slice($headers[$i], 0, $j + 1));
+                        $emptyParents[$parentPaths[$i]] = &$arr[$headerName];
+
+                        if ($isLeaf) {
+                            continue;
+                        }
                     }
 
                     if ($isLeaf) {
@@ -248,6 +284,16 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                     $arr = &$arr[$headerName];
                 }
             }
+
+            foreach ($emptyParents as &$parent) {
+                $isEmpty = true;
+                array_walk_recursive($parent, static function ($value) use (&$isEmpty) { $isEmpty = $isEmpty && '' === $value; });
+
+                if ($isEmpty) {
+                    $parent = '';
+                }
+            }
+            unset($parent);
 
             $result[] = $item;
         }

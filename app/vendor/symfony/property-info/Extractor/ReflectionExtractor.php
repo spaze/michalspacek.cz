@@ -197,10 +197,16 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNam
         [$mutatorReflection, $prefix] = $this->getMutatorMethod($refClass, $property);
 
         if ($mutatorReflection) {
+            $isArrayMutator = \in_array($prefix, $this->arrayMutatorPrefixes, true);
+
+            if ($isArrayMutator && $type = $this->getNonCollectionWriteType($class, $property)) {
+                return $type;
+            }
+
             try {
                 $type = $this->typeResolver->resolve($mutatorReflection->getParameters()[0]);
 
-                if (!$type instanceof CollectionType && \in_array($prefix, $this->arrayMutatorPrefixes, true)) {
+                if (!$type instanceof CollectionType && $isArrayMutator) {
                     $type = $this->isNullableProperty($class, $property) ? Type::nullable(Type::list($type)) : Type::list($type);
                 }
 
@@ -370,6 +376,11 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNam
 
         if (isset(self::$readInfoCache[$key]) || \array_key_exists($key, self::$readInfoCache)) {
             return self::$readInfoCache[$key];
+        }
+
+        if (1000 < \count(self::$readInfoCache)) {
+            // stop memory leak if there are many keys
+            self::$readInfoCache = \array_slice(self::$readInfoCache, 500, null, true);
         }
 
         try {
@@ -627,6 +638,35 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNam
         $name = $this->resolveTypeName($reflectionType->getName(), $declaringClass);
 
         return 'static' === $name || is_a($declaringClass->name, $name, true);
+    }
+
+    /**
+     * Returns the type of the setter or of the property that is used to write the value, when this type cannot hold a collection.
+     */
+    private function getNonCollectionWriteType(string $class, string $property): ?Type
+    {
+        $writeInfo = $this->getWriteInfo($class, $property, [
+            'enable_constructor_extraction' => false,
+            'enable_magic_methods_extraction' => self::DISALLOW_MAGIC_METHODS,
+        ]);
+
+        $target = match ($writeInfo->getType()) {
+            PropertyWriteInfo::TYPE_METHOD => (new \ReflectionMethod($class, $writeInfo->getName()))->getParameters()[0],
+            PropertyWriteInfo::TYPE_PROPERTY => new \ReflectionProperty($class, $property),
+            default => null,
+        };
+
+        if (!$target || ($target instanceof \ReflectionParameter && $target->isVariadic())) {
+            return null;
+        }
+
+        try {
+            $type = $this->typeResolver->resolve($target);
+        } catch (UnsupportedException) {
+            return null;
+        }
+
+        return $type->accepts([]) || $type->isIdentifiedBy(\Traversable::class) ? null : $type;
     }
 
     private function isNullableProperty(string $class, string $property): bool
@@ -1039,6 +1079,11 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNam
             return $this->accessorsAttributes[$propertyHash];
         }
 
+        if (1000 < \count($this->accessorsAttributes)) {
+            // stop memory leak if there are many keys
+            $this->accessorsAttributes = \array_slice($this->accessorsAttributes, 500, null, true);
+        }
+
         if (!$refClass->hasProperty($property)) {
             if ($parentClass = $refClass->getParentClass()) {
                 return $this->accessorsAttributes[$propertyHash] = $this->getAccessorsAttribute($parentClass, $property);
@@ -1131,7 +1176,7 @@ class ReflectionExtractor implements PropertyListExtractorInterface, PropertyNam
         $camelProp = $this->camelize($property);
         $getsetter = lcfirst($camelProp); // jQuery style, e.g. read: last(), write: last($item)
 
-        $accessorMethods = array_map(static fn ($prefix) => $prefix.$camelProp, $this->accessorPrefixes);
+        $accessorMethods = \array_map(static fn ($prefix) => $prefix.$camelProp, $this->accessorPrefixes);
 
         if ($allowGetterSetter) {
             $getterPosition = array_search('get'.$camelProp, $accessorMethods, true);

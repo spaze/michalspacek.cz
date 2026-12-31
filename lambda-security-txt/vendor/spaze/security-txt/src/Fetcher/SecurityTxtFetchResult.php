@@ -25,7 +25,6 @@ final readonly class SecurityTxtFetchResult implements JsonSerializable
 		private Url $finalUrl,
 		private array $redirects,
 		private string $contents,
-		private bool $isTruncated,
 		private array $lines,
 		private array $errors,
 		private array $warnings,
@@ -39,12 +38,6 @@ final readonly class SecurityTxtFetchResult implements JsonSerializable
 	public function getContents(): string
 	{
 		return $this->contents;
-	}
-
-
-	public function isTruncated(): bool
-	{
-		return $this->isTruncated;
 	}
 
 
@@ -115,7 +108,6 @@ final readonly class SecurityTxtFetchResult implements JsonSerializable
 			'finalUrl' => new SecurityTxtPrintableValue($this->getFinalUrl())->render(),
 			'redirects' => array_map(fn(SecurityTxtRedirects $redirects): array => $redirects->toStrings(), $this->getRedirects()),
 			$contents->getKey() => $contents->getValue(),
-			'isTruncated' => $this->isTruncated(),
 			'errors' => $this->getErrors(),
 			'warnings' => $this->getWarnings(),
 		];

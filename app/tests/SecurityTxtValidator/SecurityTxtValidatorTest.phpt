@@ -84,7 +84,7 @@ final class SecurityTxtValidatorTest extends TestCase
 	{
 		$url = new Url('https://example.com/.well-known/security.txt');
 		$contents = "Contact: mailto:security@example.com\n";
-		return new SecurityTxtFetchResult($url, $url, [], $contents, false, $this->splitLines->splitLines($contents), [], []);
+		return new SecurityTxtFetchResult($url, $url, [], $contents, $this->splitLines->splitLines($contents), [], []);
 	}
 
 
@@ -804,7 +804,7 @@ final class SecurityTxtValidatorTest extends TestCase
 		$contents = "Contact: mailto:security@example.com\n# Kontakt: Michal \xA9pa\xE8ek\n";
 		Assert::false(mb_check_encoding($contents, 'UTF-8')); // or this test proves nothing
 		$url = new Url('https://example.com/.well-known/security.txt');
-		$this->fetch->setFetchResult(new SecurityTxtFetchResult($url, $url, [], $contents, false, $this->splitLines->splitLines($contents), [], []));
+		$this->fetch->setFetchResult(new SecurityTxtFetchResult($url, $url, [], $contents, $this->splitLines->splitLines($contents), [], []));
 		$template = $this->validator->validate('https://example.com');
 		$replacement = "\u{FFFD}";
 		Assert::contains('Contact: mailto:security@example.com', (string)$template->contents);

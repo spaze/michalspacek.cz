@@ -380,7 +380,7 @@ class PropertyAccessor implements PropertyAccessorInterface
         $values = [];
 
         foreach ($zval[self::VALUE] as $value) {
-            if ($nextIndex < $lastIndex) {
+            if ($nextIndex < $lastIndex && (null !== $value || !$propertyPath->isNullSafe($nextIndex - 1))) {
                 $branch = $this->readPropertiesUntil([self::VALUE => $value], $propertyPath, $lastIndex, $ignoreInvalidIndices, true, $nextIndex);
                 $value = $branch[\count($branch) - 1][self::VALUE];
             }
@@ -435,6 +435,24 @@ class PropertyAccessor implements PropertyAccessorInterface
         }
 
         return $result;
+    }
+
+    /**
+     * Returns whether an array held by a property can be modified through a reference from outside the class.
+     */
+    private static function isReferenceable(object $object, string $name): bool
+    {
+        if (!property_exists($object, $name)) {
+            return true;
+        }
+
+        $r = new \ReflectionProperty($object, $name);
+
+        if ($r->hasHooks()) {
+            return $r->getHook(\PropertyHookType::Get)?->returnsReference() ?? false;
+        }
+
+        return !$r->isReadOnly() && !$r->isPrivateSet() && !$r->isProtectedSet();
     }
 
     /**
@@ -499,7 +517,7 @@ class PropertyAccessor implements PropertyAccessorInterface
 
                     $result[self::VALUE] = $object->$name;
 
-                    if ($byRef && $access->canBeReference()) {
+                    if ($byRef && $access->canBeReference() && (\is_object($result[self::VALUE]) || self::isReferenceable($object, $name))) {
                         $result[self::REF] = &$object->$name;
                     }
                 }
@@ -628,7 +646,7 @@ class PropertyAccessor implements PropertyAccessorInterface
                 $object->$property = $value;
             } elseif (!$this->ignoreInvalidProperty) {
                 if ($mutator->hasErrors()) {
-                    throw new NoSuchPropertyException(implode('. ', array_map(static fn (string $error): string => rtrim($error, '.'), $mutator->getErrors())).'.');
+                    throw new NoSuchPropertyException(implode('. ', \array_map(static fn (string $error): string => rtrim($error, '.'), $mutator->getErrors())).'.');
                 }
 
                 throw new NoSuchPropertyException(\sprintf('Could not determine access type for property "%s" in class "%s".', $property, get_debug_type($object)));

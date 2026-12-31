@@ -154,7 +154,7 @@ final class FileStatisticsTest extends TestCase
 	private function checkHostResult(string $contents): SecurityTxtCheckHostResult
 	{
 		$url = new Url('https://example.com/.well-known/security.txt');
-		$fetchResult = new SecurityTxtFetchResult($url, $url, [], $contents, false, $this->splitLines->splitLines($contents), [], []);
+		$fetchResult = new SecurityTxtFetchResult($url, $url, [], $contents, $this->splitLines->splitLines($contents), [], []);
 		return $this->checkHostResultFactory->create(new SecurityTxtHost($url), $this->parser->parseFetchResult($fetchResult));
 	}
 

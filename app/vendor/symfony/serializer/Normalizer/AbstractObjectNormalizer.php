@@ -411,7 +411,8 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         // the key and value types describe the collection holding this object, not its attributes
         unset($context['key_type'], $context['value_type']);
 
-        if (XmlEncoder::FORMAT === $format && !\is_array($data)) {
+        // an empty element can stand for null, other scalars go to the "#" key
+        if (XmlEncoder::FORMAT === $format && !\is_array($data) && ('' !== $data || !($context['_union_member'] ?? false))) {
             $data = ['#' => $data];
         } elseif (isset($context['_union_member']) && !\is_array($data) && !\is_object($data)) {
             throw new UnsupportedException(\sprintf('Data expected to be an array or an object to denormalize "%s" as a member of a union type, "%s" given.', $type, get_debug_type($data)));
@@ -485,15 +486,17 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 $groups = array_merge($groups, $defaultGroups);
             }
 
+            // The type property doesn't pick the class of an existing object, so it needs a group like the other attributes
+            $isGroupRequired = null !== $this->extractObjectToPopulate($type, $context, self::OBJECT_TO_POPULATE);
+
             foreach ($typeProperties as $typeProperty) {
                 $attributeMetadata = $this->getAttributeMetadata($mappedClass, $typeProperty);
                 $attributeGroups = $attributeMetadata?->getGroups() ?: $defaultGroups;
 
-                if (!$this->isAllowedAttribute($mappedClass, $typeProperty, $format, $context) || ($attributeMetadata && (
-                    $attributeMetadata->isIgnored()
-                    || ($ignoredGroups && array_intersect($attributeGroups, $ignoredGroups))
-                    || ($groups && $attributeGroups && !array_intersect(array_merge($attributeGroups, ['*']), $groups))
-                ))) {
+                if (!$this->isAllowedAttribute($mappedClass, $typeProperty, $format, $context)
+                    || ($attributeMetadata && ($attributeMetadata->isIgnored() || ($ignoredGroups && array_intersect($attributeGroups, $ignoredGroups))))
+                    || ($groups && ($isGroupRequired || ($attributeMetadata && $attributeGroups)) && !array_intersect(array_merge($attributeGroups, ['*']), $groups))
+                ) {
                     $excludedTypeProperties[$typeProperty] = true;
                 }
             }
@@ -588,6 +591,10 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 }
             }
 
+            if (null === $value && null !== $type && !$type->isNullable() && $this->isNullAllowed($resolvedClass, $attribute)) {
+                $type = null;
+            }
+
             if (!$isDenormalized) {
                 if (null !== $type) {
                     if ($templateTypes) {
@@ -628,7 +635,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         }
 
         if ($extraAttributes && !(isset($context['extra_attributes_exceptions'], $context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions'] ?? []) + \count($context['extra_attributes_exceptions']) >= $context['_max_collected_denormalization_errors'])) {
-            $extraAttributeException = new ExtraAttributesException(array_map(static fn (string $extraAttribute) => PropertyPath::append($context['deserialization_path'] ?? '', $extraAttribute), $extraAttributes));
+            $extraAttributeException = new ExtraAttributesException(\array_map(static fn (string $extraAttribute) => PropertyPath::append($context['deserialization_path'] ?? '', $extraAttribute), $extraAttributes));
             if (!isset($context['extra_attributes_exceptions'])) {
                 throw $extraAttributeException;
             }
@@ -683,6 +690,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
         $originalData = $data;
         $isUnionType = \count($types) > ($type instanceof NullableType ? 2 : 1);
+        $failedMember = null;
         $work = $start = null;
         $redo = 0;
         if ($isUnionType) {
@@ -742,7 +750,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             // This is special to xml format only
             // An array with non-int keys is such an element only when the collection accepts int keys, and either rejects string keys or accepts array or object elements
             if ('xml' === $format && $collectionValueType && (!\is_array($data) || (!\is_int(key($data)) && $collectionKeyType->isIdentifiedBy(TypeIdentifier::INT) && (!$collectionKeyType->isIdentifiedBy(TypeIdentifier::STRING) || $collectionValueType->isIdentifiedBy(TypeIdentifier::ARRAY, TypeIdentifier::ITERABLE, TypeIdentifier::OBJECT)))) && !$collectionValueType->isIdentifiedBy(TypeIdentifier::MIXED)) {
-                $data = [$data];
+                $data = '' === $data ? [] : [$data];
             }
 
             // This try-catch should cover all NotNormalizableValueException (and all return branches after the first
@@ -781,7 +789,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                             }
                             break;
                         case TypeIdentifier::INT:
-                            if (ctype_digit(isset($data[0]) && '-' === $data[0] ? substr($data, 1) : $data)) {
+                            if (ctype_digit(isset($data[0]) && '-' === $data[0] ? substr($data, 1) : $data) && \is_int($data + 0)) {
                                 $data = (int) $data;
                             } elseif ($enforceTypes) {
                                 throw NotNormalizableValueException::createForUnexpectedDataType(\sprintf('The type of the "%s" attribute for class "%s" must be int ("%s" given).', $attribute, $currentClass, $data), $data, [Type::int()], $context['deserialization_path'] ?? null);
@@ -854,7 +862,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                             continue;
                         }
 
-                        $keyTypeIdentifiers = array_map('strval', $collectionKeyType instanceof UnionType ? $collectionKeyType->getTypes() : [$collectionKeyType]);
+                        $keyTypeIdentifiers = \array_map('strval', $collectionKeyType instanceof UnionType ? $collectionKeyType->getTypes() : [$collectionKeyType]);
 
                         $result = [];
 
@@ -888,8 +896,9 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                         $childContext = null;
                         $valueTypeIdentifier = $collectionValueBaseType->getTypeIdentifier();
                         $valueIsNullable = $collectionValueType->isNullable();
-                        // a union that still has another viable member must fail over to it instead of reporting elements
-                        $collectElementErrors = isset($context['not_normalizable_value_exceptions']) && 1 === \count(array_filter($types, static fn (Type $t) => !$t->isIdentifiedBy(TypeIdentifier::NULL)));
+                        // a union that still has another viable member must fail over to it instead of reporting elements,
+                        // and nothing is reported when the attribute is skipped
+                        $collectElementErrors = isset($context['not_normalizable_value_exceptions']) && !($context[self::SKIP_INVALID_ATTRIBUTES] ?? $this->defaultContext[self::SKIP_INVALID_ATTRIBUTES] ?? false) && 1 === \count(array_filter($types, static fn (Type $t) => !$t->isIdentifiedBy(TypeIdentifier::NULL)));
 
                         foreach ($data as $key => $value) {
                             if ($collectElementErrors && isset($context['_max_collected_denormalization_errors']) && \count($context['not_normalizable_value_exceptions']) + \count($context['extra_attributes_exceptions'] ?? []) >= $context['_max_collected_denormalization_errors']) {
@@ -1000,12 +1009,27 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                     }
                     if ($type instanceof UnionType && !\is_array($data) && !\is_object($data)) {
                         // object normalizers leave a scalar to the other types of the union instead of building an empty object from it
-                        $childContext['_union_member'] = true;
+                        $childContext['_union_member'] = $type->isNullable();
                     }
                     if ($skip) {
                         ++$work[3];
                     } elseif ($this->serializer->supportsDenormalization($data, $class, $format, $childContext)) {
+                        $errorCounts = $isUnionType ? \array_map(\count(...), array_intersect_key($context, ['not_normalizable_value_exceptions' => true, 'extra_attributes_exceptions' => true])) : [];
                         $value = $this->serializer->denormalize($data, $class, $format, $childContext);
+
+                        if ($isUnionType) {
+                            // the errors that a type of a union collects make it fail, so that the next types are tried
+                            $errors = [];
+                            foreach ($errorCounts as $key => $errorCount) {
+                                $errors[$key] = array_splice($context[$key], $errorCount);
+                            }
+
+                            if ($error = $errors['not_normalizable_value_exceptions'][0] ?? $errors['extra_attributes_exceptions'][0] ?? null) {
+                                $failedMember ??= [$value, $errors];
+
+                                throw $error;
+                            }
+                        }
 
                         if ($redo) {
                             $work[2] += min($redo, $work[1] - $attempt[1] - $work[2] + $attempt[2]);
@@ -1089,6 +1113,15 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             }
         }
 
+        if ($failedMember) {
+            // no type accepts the data: report the errors of the first one that collected some
+            foreach ($failedMember[1] as $key => $errors) {
+                array_push($context[$key], ...$errors);
+            }
+
+            return $failedMember[0];
+        }
+
         if ('' === $data && (XmlEncoder::FORMAT === $format || CsvEncoder::FORMAT === $format) && $type->isNullable()) {
             return null;
         }
@@ -1121,7 +1154,14 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      */
     protected function denormalizeParameter(\ReflectionClass $class, \ReflectionParameter $parameter, string $parameterName, mixed $parameterData, array $context, ?string $format = null): mixed
     {
-        if ($parameter->isVariadic() || null === $this->propertyTypeExtractor || null === $type = $this->getType($class->getName(), $parameterName)) {
+        if ($parameter->isVariadic()) {
+            // the type of the property describes the whole list, each item is checked against the type of the parameter below
+            $type = null !== $this->propertyTypeExtractor && $parameter->hasType() && class_exists(Type::class) ? Type::mixed() : null;
+        } else {
+            $type = $this->getType($class->getName(), $parameterName);
+        }
+
+        if (null === $type) {
             return parent::denormalizeParameter($class, $parameter, $parameterName, $parameterData, $context, $format);
         }
 
@@ -1493,6 +1533,28 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         return null;
     }
 
+    private function isNullAllowed(string $class, string $attribute): bool
+    {
+        if (null === $declared = $this->getDeclaredAttribute($class, $attribute)) {
+            return false;
+        }
+
+        [$class, $name] = $declared;
+        // "mixed" doesn't tell more than no type at all, so the PHPDoc decides
+        $types = array_filter([
+            property_exists($class, $name) ? (new \ReflectionProperty($class, $name))->getType() : null,
+            method_exists($class, 'set'.$name) ? ((new \ReflectionMethod($class, 'set'.$name))->getParameters()[0] ?? null)?->getType() : null,
+        ], static fn ($type) => $type && 'mixed' !== (string) $type);
+
+        foreach ($types as $type) {
+            if (!$type->allowsNull()) {
+                return false;
+            }
+        }
+
+        return (bool) $types;
+    }
+
     /**
      * Sets an attribute and apply the name converter if necessary.
      */
@@ -1694,7 +1756,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
     private function removeNestedValue(array $path, array $data): array
     {
         $element = array_shift($path);
-        if (!$path || !$data[$element] || !$data[$element] = $this->removeNestedValue($path, $data[$element])) {
+        if (!$path || !($data[$element] ?? null) || !$data[$element] = $this->removeNestedValue($path, $data[$element])) {
             unset($data[$element]);
         }
 
