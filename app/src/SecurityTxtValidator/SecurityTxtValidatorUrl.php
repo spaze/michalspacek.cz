@@ -62,8 +62,7 @@ final readonly class SecurityTxtValidatorUrl
 	 * away to nothing. Stored beside the scheme and the host because those three together are what decides which file
 	 * gets checked, so a check of one port cannot answer for another.
 	 *
-	 * @throws ShouldNotHappenException A scheme with no default port, which `SecurityTxtValidatorHost` refuses before
-	 *     anything gets this far.
+	 * @throws ShouldNotHappenException No default port for the scheme, `SecurityTxtValidatorHost` refuses those
 	 */
 	public function getPort(): int
 	{

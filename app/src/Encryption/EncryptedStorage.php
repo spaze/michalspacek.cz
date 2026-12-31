@@ -22,8 +22,7 @@ interface EncryptedStorage
 	 * The columns this storage keeps encrypted. It only declares them, the re-encryption itself is driven from
 	 * one place, so nothing here can decide on its own whether a run writes or is a dry run.
 	 *
-	 * @return non-empty-list<EncryptedColumn> A storage with nothing encrypted has no business implementing this,
-	 *     and an empty list would silently leave it out of the report entirely
+	 * @return non-empty-list<EncryptedColumn> An empty one would silently leave the storage out of the report
 	 */
 	public function getEncryptedColumns(): array;
 

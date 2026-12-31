@@ -257,8 +257,7 @@ final class ContainerSecretsChecker extends CompilerExtension
 
 	/**
 	 * @param array<array-key, mixed> $values
-	 * @return array<string, mixed> Path => leaf, everything that isn't an array, so checkValues() can refuse
-	 *     what doesn't belong rather than this quietly leaving it out
+	 * @return array<string, mixed> Path => anything but an array, checkValues() refuses what doesn't belong
 	 */
 	private static function scalarLeaves(#[SensitiveParameter] array $values, string $path): array
 	{

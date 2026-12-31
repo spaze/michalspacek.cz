@@ -210,10 +210,8 @@ final class ExceptionLogSensitiveDataTest extends TestCase
 
 
 	/**
-	 * @param Throwable|null $thrown Null when the call unexpectedly succeeded. Checked here because inside the
-	 *     caller's try block Assert's own exception would be caught, and the test would pass on its own failure
-	 * @return array<string, string> Log file contents, keyed by extension. Tracy writes an .html blue screen plus an
-	 *     .md rendering of the same exception, and the two hide values differently, so both are checked
+	 * @param Throwable|null $thrown Null when nothing was thrown, the caller's `catch` would swallow an assert for that
+	 * @return array<string, string> Extension => log contents, both are checked because .html and .md hide values differently
 	 */
 	private function logAndReadBack(?Throwable $thrown, string $shouldHaveFailed): array
 	{
