@@ -387,6 +387,37 @@ final class SecurityTxtValidatorTest extends TestCase
 	}
 
 
+	public function testCheckHostReturnsTheHostsFailureFetchedOrStored(): void
+	{
+		$this->dateTime->setDateTime(new DateTimeImmutable('2025-05-01 12:00:00'));
+		$fetchedAt = $this->dateTime->getNow();
+		$url = new SecurityTxtValidatorUrl(new Url('https://example.com'));
+		$this->fetch->willThrow($this->hostNotFound());
+		$fetched = $this->validator->checkHost($url);
+		Assert::type(SecurityTxtHostNotFoundException::class, $fetched->getResult());
+		Assert::equal($fetchedAt, $fetched->getFetchedAt());
+		Assert::null($fetched->getFetchedAgo());
+
+		$this->database->reset();
+		$this->dateTime->setDateTime($fetchedAt->modify('+40 seconds'));
+		$this->database->addFetchResult(['fetchTime' => new DateTime($fetchedAt->format(DateTimeFormat::MYSQL)), 'checkResult' => Json::encode(['error' => $this->hostNotFound()])]);
+		$stored = $this->validator->checkHost($url);
+		Assert::type(SecurityTxtHostNotFoundException::class, $stored->getResult());
+		Assert::same($fetchedAt->format(DATE_RFC3339), $stored->getFetchedAt()->format(DATE_RFC3339));
+		Assert::same(40, $stored->getFetchedAgo()?->s);
+	}
+
+
+	public function testCheckHostThrowsAFailureThatIsOurs(): void
+	{
+		$this->fetch->willThrow(new SecurityTxtCannotOpenUrlExtensionNotLoadedException(new Url('https://example.com/.well-known/security.txt')));
+		Assert::exception(
+			fn(): HostResponse => $this->validator->checkHost(new SecurityTxtValidatorUrl(new Url('https://example.com'))),
+			SecurityTxtCannotOpenUrlExtensionNotLoadedException::class,
+		);
+	}
+
+
 	/**
 	 * Replayed as the exception it was, so a visitor cannot tell a stored failure from a fresh one, and there is one
 	 * place deciding what a failure says rather than a second one for the cached case.
@@ -621,6 +652,19 @@ final class SecurityTxtValidatorTest extends TestCase
 		Assert::true($served->fileExists);
 		Assert::same([42], $this->database->getParamsForQuery('DELETE FROM responses WHERE id = ? AND default_port_fetch IS NOT NULL'));
 		Assert::same([], $this->database->getParamsArrayForQuery('UPDATE responses SET'));
+	}
+
+
+	public function testAFailureThatLandedWhileClaimingGivesTheClaimBackToo(): void
+	{
+		$this->database->addInsertId('1'); // the parser's build
+		$this->database->addInsertId('42'); // the claim
+		$this->database->addFetchResult([]); // nothing fresh before the claim
+		$this->database->addFetchResult([]); // and no recent fetch
+		$this->database->addFetchResult(['fetchTime' => new DateTime(), 'checkResult' => Json::encode(['error' => $this->hostNotFound()])]);
+		$this->validator->validate('https://example.com');
+		Assert::same(0, $this->fetch->getFetches());
+		Assert::same([42], $this->database->getParamsForQuery('DELETE FROM responses WHERE id = ? AND default_port_fetch IS NOT NULL'));
 	}
 
 
