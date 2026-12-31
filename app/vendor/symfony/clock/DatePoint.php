@@ -30,12 +30,19 @@ final class DatePoint extends \DateTimeImmutable
             if ('' !== $datetime && $clock instanceof NativeClock) {
                 parent::__construct($datetime, $timezone ??= $clock->getTimezone());
 
-                // the current time is read in the timezone passed to the constructor, not in the one found in $datetime
-                if ($timezone->getName() !== $this->getTimezone()->getName()) {
-                    parent::__construct($datetime, $this->getTimezone());
+                if ('now' === $datetime) {
+                    return;
                 }
 
-                return;
+                // the current time is read in the timezone passed to the constructor, not in the one found in $datetime
+                if ($timezone->getName() !== $this->getTimezone()->getName()) {
+                    parent::__construct($datetime, $timezone = $this->getTimezone());
+                }
+
+                // the native constructor resolves relative dates from the local time, which is ambiguous during the DST fall-back hour
+                if (\PHP_INT_SIZE >= 8 && $this->getTimestamp() === (new parent('now', $timezone))->modify($datetime)->getTimestamp()) {
+                    return;
+                }
             }
 
             $reference = $clock->now();
@@ -77,11 +84,16 @@ final class DatePoint extends \DateTimeImmutable
 
         // copying $now goes through its local time, which is ambiguous during the DST fall-back hour
         if ($this != $now) {
-            // PHP picks the DST occurrence when the timezone is part of the string
-            $date = $now->format('Y-m-d H:i:s.u e');
+            // PHP picks the DST occurrence when the timezone is part of the string, the other one when the offset is also there
+            foreach (['Y-m-d H:i:s.u e', 'Y-m-d\TH:i:s.uP e'] as $format) {
+                $date = $now->format($format);
 
-            if ($now == new parent($date)) {
-                parent::__construct($date);
+                // returns false for the timezones that PHP cannot parse in a string, e.g. "US/Eastern"
+                if ($now == date_create_immutable($date)) {
+                    parent::__construct($date);
+
+                    break;
+                }
             }
         }
     }

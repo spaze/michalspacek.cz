@@ -57,7 +57,7 @@ final readonly class SecurityTxtJson
 	 * blob by field, and no stored blob carries a twin because none could be written. Nor is a new violation class: the older decoder reads every blob without one, and
 	 * refuses a blob with one as `class ... doesn't exist` rather than read it without the violation, because a result missing a violation looks better than the file is.
 	 */
-	public const int FORMAT_VERSION = 1;
+	public const int FORMAT_VERSION = 2;
 
 
 	public function __construct(private SecurityTxtSplitLines $splitLines)
@@ -384,9 +384,6 @@ final readonly class SecurityTxtJson
 		if (!is_string($contents)) {
 			throw new SecurityTxtCannotParseJsonException('contents is not a string');
 		}
-		if (!isset($values['isTruncated']) || !is_bool($values['isTruncated'])) {
-			throw new SecurityTxtCannotParseJsonException('isTruncated is not a bool');
-		}
 		if (!isset($values['errors']) || !is_array($values['errors'])) {
 			throw new SecurityTxtCannotParseJsonException('errors is not an array');
 		}
@@ -398,7 +395,6 @@ final readonly class SecurityTxtJson
 			$finalUrl,
 			$redirects,
 			$contents,
-			$values['isTruncated'],
 			$this->splitLines->splitLines($contents),
 			$this->createViolationsFromJsonValues(array_values($values['errors'])),
 			$this->createViolationsFromJsonValues(array_values($values['warnings'])),

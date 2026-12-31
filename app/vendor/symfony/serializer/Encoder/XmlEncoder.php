@@ -326,8 +326,15 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
             return $node->nodeValue;
         }
 
-        if (1 === $node->childNodes->length && \in_array($node->firstChild->nodeType, [\XML_TEXT_NODE, \XML_CDATA_SECTION_NODE], true)) {
-            return $node->firstChild->nodeValue;
+        if (\in_array($node->firstChild->nodeType, [\XML_TEXT_NODE, \XML_CDATA_SECTION_NODE], true)) {
+            $next = $node->firstChild->nextSibling;
+            while ($next && $this->continuesCdataSection($next)) {
+                $next = $next->nextSibling;
+            }
+
+            if (!$next) {
+                return $node->textContent;
+            }
         }
 
         $value = [];
@@ -337,10 +344,16 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
                 continue;
             }
 
+            if ($this->continuesCdataSection($subnode)) {
+                $value[$subnode->nodeName][array_key_last($value[$subnode->nodeName])] .= $subnode->nodeValue;
+
+                continue;
+            }
+
             $val = $this->parseXml($subnode, $context);
 
-            if ('item' === $subnode->nodeName && isset($val['@key'])) {
-                $value[$val['@key']] = 2 === \count($val) && isset($val['#']) ? $val['#'] : $val;
+            if ('item' === $subnode->nodeName && $subnode instanceof \DOMElement && isset($val['@key'])) {
+                $value[$subnode->getAttribute('key')] = 2 === \count($val) && isset($val['#']) ? $val['#'] : $val;
             } else {
                 $value[$subnode->nodeName][] = $val;
             }
@@ -355,6 +368,15 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
         }
 
         return $value;
+    }
+
+    /**
+     * Checks if a CDATA section directly follows another one; libxml merged such sections before version 2.14.
+     */
+    private function continuesCdataSection(\DOMNode $node): bool
+    {
+        return \XML_CDATA_SECTION_NODE === $node->nodeType
+            && \XML_CDATA_SECTION_NODE === $node->previousSibling?->nodeType;
     }
 
     private function addXmlNamespaces(array $data, \DOMNode $node, \DOMDocument $document): array
@@ -398,7 +420,11 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
             foreach ($data as $key => $data) {
                 // Ah this is the magic @ attribute types.
                 if (str_starts_with($key, '@') && $this->isElementNameValid($attributeName = substr($key, 1))) {
-                    if (!\is_scalar($data)) {
+                    if (null !== $data && !\is_scalar($data)) {
+                        if (null === $this->serializer) {
+                            throw new BadMethodCallException(\sprintf('The serializer needs to be set to allow "%s()" to be used with object data.', __METHOD__));
+                        }
+
                         $data = $this->serializer->normalize($data, $format, $context);
                     }
                     if (\is_bool($data)) {
@@ -411,12 +437,18 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
                         }
                     }
 
-                    $parentNode->setAttribute($attributeName, $data);
+                    if (\is_string($data) && str_contains($data, "\0")) {
+                        throw new NotEncodableValueException('An XML attribute value cannot contain a null byte.');
+                    }
+
+                    $parentNode->setAttribute($attributeName, $data ?? '');
                 } elseif ('#' === $key) {
                     $append = $this->selectNodeType($parentNode, $data, $format, $context);
                 } elseif ('#comment' === $key) {
                     if (!\in_array(\XML_COMMENT_NODE, $encoderIgnoredNodeTypes, true)) {
-                        $append = $this->appendComment($parentNode, $data);
+                        foreach (\is_array($data) ? $data : [$data] as $comment) {
+                            $append = $this->appendComment($parentNode, $comment);
+                        }
                     }
                 } elseif (\is_array($data) && !is_numeric($key) && ($this->isElementNameValid($key) || $this->canCreateElement($parentNode->ownerDocument, $key))) {
                     // Is this array fully numeric keys?
@@ -541,6 +573,8 @@ class XmlEncoder implements EncoderInterface, DecoderInterface, NormalizationAwa
             }
 
             return $this->selectNodeType($node, $this->serializer->normalize($val, $format, $context), $format, $context);
+        } elseif (\is_string($val) && str_contains($val, "\0")) {
+            throw new NotEncodableValueException('XML text cannot contain a null byte.');
         } elseif (is_numeric($val)) {
             return $this->appendText($node, is_nan($val) ? 'NAN' : (string) $val);
         } elseif (\is_string($val) && $this->needsCdataWrapping($node->nodeName, $val, $context)) {

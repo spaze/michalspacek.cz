@@ -2,17 +2,17 @@
     "packages": [
         {
             "name": "bref/bref",
-            "version": "3.0.18",
-            "version_normalized": "3.0.18.0",
+            "version": "3.0.19",
+            "version_normalized": "3.0.19.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/brefphp/bref.git",
-                "reference": "6b19b19215a0e66e8ca27e872f14545020fb9017"
+                "reference": "b39d31afa92eb6a9d2a188ae46ae8644da7a4126"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/brefphp/bref/zipball/6b19b19215a0e66e8ca27e872f14545020fb9017",
-                "reference": "6b19b19215a0e66e8ca27e872f14545020fb9017",
+                "url": "https://api.github.com/repos/brefphp/bref/zipball/b39d31afa92eb6a9d2a188ae46ae8644da7a4126",
+                "reference": "b39d31afa92eb6a9d2a188ae46ae8644da7a4126",
                 "shasum": ""
             },
             "require": {
@@ -40,8 +40,8 @@
                 "symfony/console": "^5.4|^6.4|^7.0|^8.0",
                 "symfony/yaml": "^5.4|^6.4|^7.0|^8.0"
             },
-            "time": "2026-12-17T14:46:26+00:00",
-            "published-time": "2026-12-17T14:49:30+00:00",
+            "time": "2026-12-30T10:32:42+00:00",
+            "published-time": "2026-12-30T10:35:53+00:00",
             "bin": [
                 "src/bref-local"
             ],
@@ -67,7 +67,7 @@
             ],
             "support": {
                 "issues": "https://github.com/brefphp/bref/issues",
-                "source": "https://github.com/brefphp/bref/tree/3.0.18"
+                "source": "https://github.com/brefphp/bref/tree/3.0.19"
             },
             "funding": [
                 {
@@ -653,17 +653,17 @@
         },
         {
             "name": "spaze/security-txt",
-            "version": "v3.4.0",
-            "version_normalized": "3.4.0.0",
+            "version": "v3.5.0",
+            "version_normalized": "3.5.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/spaze/security-txt.git",
-                "reference": "faedf165c92639be9c54f5f37add81348a34f928"
+                "reference": "9852e56969734ffa0e8f2c4aea69d093228ef639"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/spaze/security-txt/zipball/faedf165c92639be9c54f5f37add81348a34f928",
-                "reference": "faedf165c92639be9c54f5f37add81348a34f928",
+                "url": "https://api.github.com/repos/spaze/security-txt/zipball/9852e56969734ffa0e8f2c4aea69d093228ef639",
+                "reference": "9852e56969734ffa0e8f2c4aea69d093228ef639",
                 "shasum": ""
             },
             "require": {
@@ -691,8 +691,8 @@
                 "ext-gnupg": "Needed to verify and create signatures",
                 "mlocati/ip-lib": "To refuse more addresses that aren't public when fetching"
             },
-            "time": "2026-12-26T03:24:01+00:00",
-            "published-time": "2026-12-26T04:22:29+00:00",
+            "time": "2026-12-30T20:44:01+00:00",
+            "published-time": "2026-12-31T08:01:35+00:00",
             "bin": [
                 "bin/checksecuritytxt.php"
             ],
@@ -716,23 +716,23 @@
             "description": "security.txt (RFC 9116) generator, parser, validator",
             "support": {
                 "issues": "https://github.com/spaze/security-txt/issues",
-                "source": "https://github.com/spaze/security-txt/tree/v3.4.0"
+                "source": "https://github.com/spaze/security-txt/tree/v3.5.0"
             },
             "install-path": "../spaze/security-txt"
         },
         {
             "name": "symfony/process",
-            "version": "v8.2.2",
-            "version_normalized": "8.2.2.0",
+            "version": "v8.2.3",
+            "version_normalized": "8.2.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/process.git",
-                "reference": "c21d3df8c98c303cfe0dc215979fd79a5ebda99d"
+                "reference": "3c4db0b39b5a401d2093e164e33983e550791201"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/process/zipball/c21d3df8c98c303cfe0dc215979fd79a5ebda99d",
-                "reference": "c21d3df8c98c303cfe0dc215979fd79a5ebda99d",
+                "url": "https://api.github.com/repos/symfony/process/zipball/3c4db0b39b5a401d2093e164e33983e550791201",
+                "reference": "3c4db0b39b5a401d2093e164e33983e550791201",
                 "shasum": ""
             },
             "require": {
@@ -745,8 +745,8 @@
                 "symfony/config": "^7.4|^8.0",
                 "symfony/dependency-injection": "^8.1"
             },
-            "time": "2026-12-15T16:58:10+00:00",
-            "published-time": "2026-12-16T08:39:58+00:00",
+            "time": "2026-12-29T16:15:09+00:00",
+            "published-time": "2026-12-30T11:10:45+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -774,7 +774,7 @@
             "description": "Executes commands in sub-processes",
             "homepage": "https://symfony.com",
             "support": {
-                "source": "https://github.com/symfony/process/tree/v8.2.2"
+                "source": "https://github.com/symfony/process/tree/v8.2.3"
             },
             "funding": [
                 {

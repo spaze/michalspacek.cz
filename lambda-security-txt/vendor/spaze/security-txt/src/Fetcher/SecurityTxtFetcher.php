@@ -289,7 +289,10 @@ final class SecurityTxtFetcher
 			}
 			if ($topLevel instanceof SecurityTxtFetcherException || $topLevelContents === null) {
 				if ($requireTopLevelLocation) {
-					$warnings[] = new SecurityTxtWellKnownPathOnly($topLevel instanceof SecurityTxtFetcherException ? $topLevel : null);
+					$warnings[] = new SecurityTxtWellKnownPathOnly(
+						$topLevel instanceof SecurityTxtFetcherException ? $topLevel : null,
+						$this->isFileTooLong($topLevel),
+					);
 				}
 			} elseif ($wellKnownContents !== $topLevelContents) {
 				// `equals()` ignores the fragment unless told otherwise, and a host picks the fragment of a final URL through its `Location` header
@@ -308,6 +311,7 @@ final class SecurityTxtFetcher
 			$errors[] = new SecurityTxtTopLevelPathOnly(
 				$wellKnownHttpCode !== null && $wellKnownHttpCode >= 400 && $wellKnownHttpCode !== 404 && $wellKnownHttpCode !== 410 ? $wellKnownHttpCode : null,
 				$wellKnown instanceof SecurityTxtFetcherException ? $wellKnown : null,
+				$this->isFileTooLong($wellKnown),
 			);
 			$result = $topLevel;
 			$contents = $topLevelContents;
@@ -371,11 +375,19 @@ final class SecurityTxtFetcher
 			$result->getFinalUrl(),
 			$this->redirects,
 			$contents,
-			$result->isTruncated(),
 			$this->splitLines->splitLines($contents),
 			$errors,
 			$warnings,
 		);
+	}
+
+
+	/**
+	 * An HTML page is not a file, however long it is
+	 */
+	private function isFileTooLong(SecurityTxtFetcherFetchHostResult|SecurityTxtFetcherException $result): bool
+	{
+		return $result instanceof SecurityTxtFetcherFetchHostResult && $result->isTruncated() && !$result->isRegularHtmlPage();
 	}
 
 
