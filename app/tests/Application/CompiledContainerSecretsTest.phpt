@@ -572,8 +572,7 @@ final class CompiledContainerSecretsTest extends TestCase
 	 * @param array<string, mixed> $secrets
 	 * @param array<string, mixed> $service Registered as `probe`, the one thing that reads the secret
 	 * @param array<string, mixed> $extraConfig Merged in on top, the way another config file would be
-	 * @param bool $guarded Registers ContainerSecretsChecker the way Bootstrap does; off for the tests that
-	 *     deliberately compile a secret in to look at the result
+	 * @param bool $guarded Registers ContainerSecretsChecker like Bootstrap does, off to compile a secret in on purpose
 	 * @return array{Container, string} The container and the temp directory it was compiled into
 	 */
 	private function compile(#[SensitiveParameter] array $secrets, bool $dynamic, array $service, #[SensitiveParameter] array $extraConfig = [], bool $guarded = false, #[SensitiveParameter] ?string $extraConfigNeon = null): array
