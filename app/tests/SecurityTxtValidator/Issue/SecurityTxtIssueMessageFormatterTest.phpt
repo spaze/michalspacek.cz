@@ -34,6 +34,13 @@ final class SecurityTxtIssueMessageFormatterTest extends TestCase
 		Assert::same($expected, $this->issueMessageFormatter->format('The line (%s) is wrong', [' Contact:  x'])->render());
 	}
 
+
+	public function testFormatShowsLookalikeAndInvisibleCharacters(): void
+	{
+		$expected = 'Field <code>C%D0%BEntact</code> is not <code>%C2%A0Contact</code>';
+		Assert::same($expected, $this->issueMessageFormatter->format('Field %s is not %s', ["C\u{43E}ntact", "\u{A0}Contact"])->render());
+	}
+
 }
 
 TestCaseRunner::run(SecurityTxtIssueMessageFormatterTest::class);
