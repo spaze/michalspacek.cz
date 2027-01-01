@@ -74,6 +74,7 @@ final class HomepagePresenterTest extends TestCase
 		$html = $this->render();
 		Assert::contains('GET https://v1.api.validator.test/check?host=example.com', $html);
 		Assert::same(2, substr_count($html, 'href="https://validator.test/"'), 'The link in the text and the one in the menu');
+		Assert::same(1, substr_count($html, 'href="https://v1.api.validator.test/"'), 'The link in the menu');
 	}
 
 

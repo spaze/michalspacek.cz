@@ -159,6 +159,16 @@ The language switcher leads to the page in the other language, or to a list page
 
 The XML is cached per module and language for a day, and every deploy clears it, so a new page is in as soon as it's deployed and only new content waits. An entry whose link can't be built is logged and left out rather than failing the whole sitemap.
 
+### Versions of the `security.txt` validator's API
+
+Each version of the `security.txt` validator's public API is a host of its own, starting with `v1.api.securitytxtvalidator.com`, not a part of the path, so a retired version can be dropped from DNS and its requests stop coming. Within a version, fields only get added. Removing one, renaming it or changing what it means takes a new version. New codes of issues and failures can appear within a version too, but a code is never renamed or used for something else.
+
+To retire a version:
+
+1. Answer every request to its host with `410 Gone` right from nginx, in the API's JSON error format, with a message saying which version to use instead. Keep that for a few months, a name that suddenly doesn't resolve looks like an outage.
+2. Take the host off its certificate, then remove its DNS records right after. With the records gone first, the next renewal would fail for every name on the certificate. Don't leave a record pointing at an address that may be given up one day, whoever gets the address next could answer for the host.
+3. Remove what's left of the host in the repository: its nginx and PHP-FPM configuration, its `app/config/` files, its public directory and its module.
+
 ### Naming conventions
 
 Interfaces have no prefix (`I`) and no suffix (`Interface`, `Contract`). The name describes the role; the namespace provides context. The concrete class gets the more specific name:
