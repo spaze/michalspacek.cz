@@ -264,6 +264,15 @@ PHPStan at level max with strict rules. Project-specific restrictions:
 
 `strictParsing` (unknown Latte tags throw a parse error rather than passing through as HTML — catches tag typos) and `strictTypes` (compiled templates include `declare(strict_types=1)`) are enabled. Declare the variables a template uses, with `{varType Type $var}` for individual variables inline or `{templateType ClassName}` for all template parameters in a dedicated class (used in more complex templates); Latte doesn't require it, the declarations document the types for whoever edits the template. Objects implementing `Nette\HtmlStringable` are output raw (unescaped) by Latte — only pass `HtmlStringable` when the content is already safe HTML. Plain strings and `Stringable` objects are always escaped.
 
+### Text from a checked `security.txt` file
+
+The `security.txt` validator shows the message and the correct value of an issue it finds differently. That's on purpose, it isn't a bug in either of them:
+
+- **The message** is there to show what's wrong. `SecurityTxtIssueMessageFormatter` runs its values through `SecurityTxtPrintableValue` from the `spaze/security-txt` library, which percent-encodes everything that isn't printable ASCII, accented letters too. Without it, nobody would notice a Cyrillic `о` in `C%D0%BEntact` or a non-breaking space, `%C2%A0`. Don't replace it with a list of characters to encode, the library tried that and each new list missed some.
+- **The correct value** is there to be copied to the file, so it's shown as it is, or `á` would end up in the file as `%C3%A1`. Latte escapes the HTML. Only a `Url` goes through `SecurityTxtPrintableValue`, because some international domains turn into a different domain when decoded.
+
+Decide the same way for anything new in the `security.txt` validator: encode what people look at to find a problem, don't encode what they copy or what a program reads. Do it in the app, not in the library, which has to encode because it also prints to terminals and logs. Its README explains it in "Formatting messages".
+
 ### Translations
 
 Translation strings live in `app/src/lang/` as `.neon` files, loaded via `Contributte\Translation`. Two locales are used: `cs_CZ` and `en_US`. The `www` domain serves both (`cs_CZ` at michalspacek.cz, `en_US` at michalspacek.com); other domains serve a single locale each, defined in `app/config/parameters.neon` under `locales.supported`.

@@ -26,6 +26,7 @@ use Spaze\SecurityTxt\Parser\SecurityTxtSplitLines;
 use Spaze\SecurityTxt\SecurityTxtPrintableValue;
 use Spaze\SecurityTxt\Violations\SecurityTxtSpecViolation;
 use Throwable;
+use Uri\WhatWg\Url;
 
 final readonly class ValidationResultTemplateParametersEnricher
 {
@@ -234,7 +235,7 @@ final readonly class ValidationResultTemplateParametersEnricher
 		return new SecurityTxtIssue(
 			$this->issueMessageFormatter->format($violation->getMessageFormat(), $violation->getMessageValues()),
 			$this->issueMessageFormatter->format($violation->getHowToFixFormat(), $violation->getHowToFixValues()),
-			$correctValue !== null ? new SecurityTxtPrintableValue($correctValue)->render() : null,
+			$correctValue instanceof Url ? new SecurityTxtPrintableValue($correctValue)->render() : $correctValue,
 			$violation->getSpecSection(),
 		);
 	}

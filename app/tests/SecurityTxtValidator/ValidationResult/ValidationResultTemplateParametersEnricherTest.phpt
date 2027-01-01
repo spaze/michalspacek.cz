@@ -43,6 +43,19 @@ final class ValidationResultTemplateParametersEnricherTest extends TestCase
 		Assert::contains('<span class="marker">→</span>' . "\t" . 'bar', $template->contents?->render() ?? '');
 	}
 
+
+	public function testCorrectValueCanBeCopiedToTheFile(): void
+	{
+		$contents = " # Nahlášení\tchyb\nPolicy: http://xn--hky-ela4t.example/\n";
+		$template = new ValidationResultTemplateParameters();
+		$this->enricher->addFromParseStringResult($template, $this->parser->parseString($contents), $contents);
+		$correctValues = [];
+		foreach ($template->lineIssues as $line => $issues) {
+			$correctValues[$line] = array_map(fn(SecurityTxtLineIssue $issue): ?string => $issue->getIssue()->getCorrectValue(), $issues);
+		}
+		Assert::same([1 => ["# Nahlášení\tchyb"], 2 => ['https://háčky.example/']], $correctValues);
+	}
+
 }
 
 TestCaseRunner::run(ValidationResultTemplateParametersEnricherTest::class);
