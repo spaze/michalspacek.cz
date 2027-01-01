@@ -87,6 +87,7 @@ final class CheckPresenterTest extends TestCase
 		Assert::same('noindex', $this->httpResponse->getHeader('X-Robots-Tag'));
 		Assert::null($this->httpResponse->getHeader('Retry-After'));
 		Assert::null($this->httpResponse->getHeader('Access-Control-Allow-Origin'));
+		Assert::same(['fetched' => 'api-v1', 'invalid' => 'api-v1', 'SecurityTxtNoExpires' => 'api-v1'], array_column($this->database->getParamsArrayForQuery('INSERT INTO statistics')[0], 'source', 'bucket'));
 	}
 
 

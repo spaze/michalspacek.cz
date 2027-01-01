@@ -6,7 +6,7 @@ namespace MichalSpacekCz\SecurityTxtValidator\Statistics;
 use Override;
 
 /**
- * How a result reached the page.
+ * How the validator got the result.
  */
 enum StatisticsVolume: string implements StatisticsBucket
 {

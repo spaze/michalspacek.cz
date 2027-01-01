@@ -45,10 +45,10 @@ final class StatisticsTest extends TestCase
 	public function testCountersAreCountedUpInOneStatementForTheUtcDay(): void
 	{
 		$this->dateTime->setDateTime(new DateTimeImmutable('2025-05-01 12:00:00'));
-		$this->statistics->increment(StatisticsVolume::Fetched, StatisticsVerdict::Valid);
+		$this->statistics->increment(StatisticsSource::ApiV1, StatisticsVolume::Fetched, StatisticsVerdict::Valid);
 		Assert::same([[
-			['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'verdict', 'bucket' => 'valid', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'api-v1', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'api-v1', 'metric' => 'verdict', 'bucket' => 'valid', 'count' => 1],
 		]], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
 		Assert::same(['ON DUPLICATE KEY UPDATE count = count + 1'], $this->database->getParamsForQuery('INSERT INTO statistics'));
 	}
@@ -56,7 +56,7 @@ final class StatisticsTest extends TestCase
 
 	public function testNothingIsWrittenWhenThereIsNothingToCount(): void
 	{
-		$this->statistics->increment();
+		$this->statistics->increment(StatisticsSource::Web);
 		Assert::same([], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
 		Assert::same([], $this->database->getParamsForQuery('INSERT INTO statistics'));
 	}
@@ -70,7 +70,7 @@ final class StatisticsTest extends TestCase
 		$failure = new RuntimeException('Statistics gone');
 		$this->database->willThrow($failure);
 		Assert::noError(function (): void {
-			$this->statistics->increment(StatisticsVolume::Pasted);
+			$this->statistics->increment(StatisticsSource::Web, StatisticsVolume::Pasted);
 		});
 		Assert::same([$failure], $this->logger->getLogged());
 	}

@@ -18,6 +18,7 @@ use MichalSpacekCz\SecurityTxtValidator\Exceptions\SecurityTxtValidatorHostFetch
 use MichalSpacekCz\SecurityTxtValidator\SecurityTxtValidator;
 use MichalSpacekCz\SecurityTxtValidator\SecurityTxtValidatorHost;
 use MichalSpacekCz\SecurityTxtValidator\SecurityTxtValidatorLogger;
+use MichalSpacekCz\SecurityTxtValidator\Statistics\StatisticsSource;
 use Nette\Application\Attributes\Requires;
 use Nette\Application\UI\Presenter;
 use Override;
@@ -68,7 +69,7 @@ final class CheckPresenter extends Presenter implements ForbiddenResponder
 			$this->sendError(RequestError::InvalidHost, $e->getMessage());
 		}
 		try {
-			$response = $this->checkResponseFactory->create($url, $this->securityTxtValidator->checkHost($url));
+			$response = $this->checkResponseFactory->create($url, $this->securityTxtValidator->checkHost($url, StatisticsSource::ApiV1));
 		} catch (SecurityTxtValidatorHostBeingCheckedException) {
 			$this->sendError(RequestError::BeingChecked, retryAfter: self::BEING_CHECKED_RETRY_AFTER);
 		} catch (SecurityTxtValidatorHostFetchedTooRecentlyException $e) {

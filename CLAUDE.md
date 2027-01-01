@@ -163,7 +163,7 @@ The XML is cached per module and language for a day, and every deploy clears it,
 
 Each version of the `security.txt` validator's public API is a host of its own, starting with `v1.api.securitytxtvalidator.com`, not a part of the path, so a retired version can be dropped from DNS and its requests stop coming. Within a version, fields only get added. Removing one, renaming it or changing what it means takes a new version. New codes of issues and failures can appear within a version too, but a code is never renamed or used for something else.
 
-There's no API at `api.securitytxtvalidator.com`, just a page that says which version is the current one and links to its docs. The menu and the homepage of the `security.txt` validator link to the docs too, so a new version has to be added in all these places.
+There's no API at `api.securitytxtvalidator.com`, just a page that says which version is the current one and links to its docs. The menu and the homepage of the `security.txt` validator link to the docs too, so a new version has to be added in all these places. The checks of each version are counted separately in the `statistics` table, so it needs its own `StatisticsSource` case too.
 
 To retire a version:
 

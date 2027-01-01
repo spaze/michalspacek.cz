@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Exception;
 use MichalSpacekCz\DateTime\DateTimeFormat;
 use MichalSpacekCz\SecurityTxtValidator\Exceptions\SecurityTxtValidatorException;
+use MichalSpacekCz\SecurityTxtValidator\Statistics\StatisticsSource;
 use MichalSpacekCz\SecurityTxtValidator\ValidationResult\LogoExtraCssClass;
 use MichalSpacekCz\SecurityTxtValidator\ValidationResult\LogoExtraIcon;
 use MichalSpacekCz\SecurityTxtValidator\ValidationResult\ValidationResultTemplateParameters;
@@ -284,9 +285,9 @@ final class SecurityTxtValidatorTest extends TestCase
 		$this->validator->validate('https://example.com');
 		$counted = $this->database->getParamsArrayForQuery('INSERT INTO statistics');
 		Assert::same([[
-			['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'verdict', 'bucket' => 'invalid', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'issue', 'bucket' => 'SecurityTxtNoExpires', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'verdict', 'bucket' => 'invalid', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'issue', 'bucket' => 'SecurityTxtNoExpires', 'count' => 1],
 		]], $counted);
 		Assert::notContains('example.com', Json::encode($counted));
 	}
@@ -298,8 +299,8 @@ final class SecurityTxtValidatorTest extends TestCase
 		$this->fetch->willThrow($this->notFound());
 		$this->validator->validate('https://example.com');
 		Assert::same([[
-			['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'verdict', 'bucket' => 'not_found', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'volume', 'bucket' => 'fetched', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'verdict', 'bucket' => 'not_found', 'count' => 1],
 		]], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
 	}
 
@@ -331,7 +332,7 @@ final class SecurityTxtValidatorTest extends TestCase
 			$this->validator->validate('https://example.com');
 			$counted[$name] = $this->database->getParamsArrayForQuery('INSERT INTO statistics');
 		}
-		$cached = [[['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'cached', 'count' => 1]]];
+		$cached = [[['day' => '2025-05-01', 'source' => 'web', 'metric' => 'volume', 'bucket' => 'cached', 'count' => 1]]];
 		Assert::same(['a result' => $cached, 'a failure' => $cached], $counted);
 	}
 
@@ -362,9 +363,9 @@ final class SecurityTxtValidatorTest extends TestCase
 		$this->dateTime->setDateTime(new DateTimeImmutable('2025-05-01 12:00:00'));
 		$this->validator->validateDirectInput("Contact: mailto:security@example.com\n", new ValidationResultTemplateParameters());
 		Assert::same([[
-			['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'pasted', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'verdict', 'bucket' => 'invalid', 'count' => 1],
-			['day' => '2025-05-01', 'metric' => 'issue', 'bucket' => 'SecurityTxtNoExpires', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'volume', 'bucket' => 'pasted', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'verdict', 'bucket' => 'invalid', 'count' => 1],
+			['day' => '2025-05-01', 'source' => 'web', 'metric' => 'issue', 'bucket' => 'SecurityTxtNoExpires', 'count' => 1],
 		]], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
 	}
 
@@ -393,7 +394,7 @@ final class SecurityTxtValidatorTest extends TestCase
 		$fetchedAt = $this->dateTime->getNow();
 		$url = new SecurityTxtValidatorUrl(new Url('https://example.com'));
 		$this->fetch->willThrow($this->hostNotFound());
-		$fetched = $this->validator->checkHost($url);
+		$fetched = $this->validator->checkHost($url, StatisticsSource::Web);
 		Assert::type(SecurityTxtHostNotFoundException::class, $fetched->getResult());
 		Assert::equal($fetchedAt, $fetched->getFetchedAt());
 		Assert::null($fetched->getFetchedAgo());
@@ -401,10 +402,68 @@ final class SecurityTxtValidatorTest extends TestCase
 		$this->database->reset();
 		$this->dateTime->setDateTime($fetchedAt->modify('+40 seconds'));
 		$this->database->addFetchResult(['fetchTime' => new DateTime($fetchedAt->format(DateTimeFormat::MYSQL)), 'checkResult' => Json::encode(['error' => $this->hostNotFound()])]);
-		$stored = $this->validator->checkHost($url);
+		$stored = $this->validator->checkHost($url, StatisticsSource::Web);
 		Assert::type(SecurityTxtHostNotFoundException::class, $stored->getResult());
 		Assert::same($fetchedAt->format(DATE_RFC3339), $stored->getFetchedAt()->format(DATE_RFC3339));
 		Assert::same(40, $stored->getFetchedAgo()?->s);
+	}
+
+
+	public function testCheckIsCountedForItsSource(): void
+	{
+		$this->dateTime->setDateTime(new DateTimeImmutable('2025-05-01 12:00:00'));
+		$now = $this->dateTime->getNow();
+		$url = new SecurityTxtValidatorUrl(new Url('https://example.com'));
+		$stored = fn(string $modify): array => [
+			'fetchTime' => new DateTime($now->modify($modify)->format(DateTimeFormat::MYSQL)),
+			'checkResult' => Json::encode(['error' => $this->hostNotFound()]),
+		];
+		$checks = [
+			'fetched' => function (): void {
+				$this->fetch->setFetchResult($this->fetchResult());
+			},
+			'failed' => function (): void {
+				$this->fetch->willThrow($this->hostNotFound());
+			},
+			'cached' => function () use ($stored): void {
+				$this->database->addFetchResult($stored('-40 seconds'));
+			},
+			'cached after the claim' => function () use ($stored): void {
+				$this->database->addFetchResult([]); // nothing fresh
+				$this->database->addFetchResult([]); // no recent fetch
+				$this->database->addFetchResult($stored('-40 seconds'));
+			},
+			'stale' => function () use ($stored): void {
+				$this->database->addFetchResult([]); // nothing fresh
+				$this->database->addFetchResult($stored('-20 seconds')); // a recent fetch
+				$this->database->addFetchResult($stored('-12 minutes'));
+			},
+			'stale after the claim' => function () use ($stored): void {
+				$this->database->addFetchResult([]); // nothing fresh
+				$this->database->addFetchResult([]); // no recent fetch
+				$this->database->addFetchResult([]); // still nothing fresh
+				$this->database->addFetchResult($stored('-20 seconds')); // a recent fetch
+				$this->database->addFetchResult($stored('-12 minutes'));
+			},
+		];
+		$counted = [];
+		foreach ($checks as $name => $prepare) {
+			$this->database->reset();
+			$this->fetch->reset();
+			$prepare();
+			$this->validator->checkHost($url, StatisticsSource::ApiV1);
+			foreach ($this->database->getParamsArrayForQuery('INSERT INTO statistics') as $rows) {
+				$counted[$name] = array_column($rows, 'source', 'bucket');
+			}
+		}
+		Assert::same([
+			'fetched' => ['fetched' => 'api-v1', 'invalid' => 'api-v1', 'SecurityTxtNoExpires' => 'api-v1'],
+			'failed' => ['fetched' => 'api-v1', 'fetch_failed' => 'api-v1'],
+			'cached' => ['cached' => 'api-v1'],
+			'cached after the claim' => ['cached' => 'api-v1'],
+			'stale' => ['stale' => 'api-v1'],
+			'stale after the claim' => ['stale' => 'api-v1'],
+		], $counted);
 	}
 
 
@@ -412,7 +471,7 @@ final class SecurityTxtValidatorTest extends TestCase
 	{
 		$this->fetch->willThrow(new SecurityTxtCannotOpenUrlExtensionNotLoadedException(new Url('https://example.com/.well-known/security.txt')));
 		Assert::exception(
-			fn(): HostResponse => $this->validator->checkHost(new SecurityTxtValidatorUrl(new Url('https://example.com'))),
+			fn(): HostResponse => $this->validator->checkHost(new SecurityTxtValidatorUrl(new Url('https://example.com')), StatisticsSource::Web),
 			SecurityTxtCannotOpenUrlExtensionNotLoadedException::class,
 		);
 	}
@@ -785,7 +844,7 @@ final class SecurityTxtValidatorTest extends TestCase
 		Assert::notNull($stale->downloadedAgo); // saying how old it is
 		Assert::true($stale->isStale); // and saying that is what it is, rather than claiming to be cached and current
 		Assert::null($stale->errorMessage);
-		Assert::same([[['day' => '2025-05-01', 'metric' => 'volume', 'bucket' => 'stale', 'count' => 1]]], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
+		Assert::same([[['day' => '2025-05-01', 'source' => 'web', 'metric' => 'volume', 'bucket' => 'stale', 'count' => 1]]], $this->database->getParamsArrayForQuery('INSERT INTO statistics'));
 	}
 
 

@@ -9,8 +9,8 @@ use Throwable;
 use Tracy\Debugger;
 
 /**
- * One counter per UTC day, metric and bucket, counted up in place, so the table grows by a few rows a day whatever
- * the traffic and never holds a host name.
+ * One counter per UTC day, source, metric and bucket, counted up in place, so the table grows by a few rows a day
+ * whatever the traffic and never holds a host name.
  *
  * A counter that cannot be written is logged and let go: the visitor came for a result, and a count of results is not
  * worth taking it away from them.
@@ -25,7 +25,7 @@ final readonly class Statistics
 	}
 
 
-	public function increment(StatisticsBucket ...$buckets): void
+	public function increment(StatisticsSource $source, StatisticsBucket ...$buckets): void
 	{
 		if ($buckets === []) {
 			return;
@@ -36,6 +36,7 @@ final readonly class Statistics
 			foreach ($buckets as $bucket) {
 				$rows[] = [
 					'day' => $day,
+					'source' => $source->value,
 					'metric' => $bucket->getMetric()->value,
 					'bucket' => $bucket->getBucket(),
 					'count' => 1,
