@@ -27,6 +27,14 @@ final class HtmlHelpers
 		'srcdoc' => ContentType::Html,
 	];
 
+	/** elements with content other than HTML => elements in them that lead back to it (<annotation-xml> does only with an attribute) */
+	public const ForeignElements = [
+		'svg' => ['foreignobject', 'desc', 'title'],
+		'math' => ['mi', 'mo', 'mn', 'ms', 'mtext'],
+		'mglyph' => [],
+		'malignmark' => [],
+	];
+
 	private const BooleanAttributes = [
 		'allowfullscreen' => 1, 'async' => 1, 'autofocus' => 1, 'autoplay' => 1, 'checked' => 1, 'controls' => 1,
 		'default' => 1, 'defer' => 1, 'disabled' => 1, 'formnovalidate' => 1, 'inert' => 1, 'ismap' => 1,
@@ -220,7 +228,7 @@ final class HtmlHelpers
 	 */
 	public static function convertJSToRawText(mixed $s): string
 	{
-		return preg_replace('#</(script|style)#i', '<\/$1', (string) $s);
+		return preg_replace('#</(script|style|(*F))#i', '<\/$1', (string) $s); // (*F) prevents quadratic time without JIT
 	}
 
 
@@ -229,7 +237,7 @@ final class HtmlHelpers
 	 */
 	public static function convertHtmlToRawText(string $s): string
 	{
-		return preg_replace('#(</?)(script)#i', '$1x-$2', $s);
+		return preg_replace('#(</?)(script|(*F))#i', '$1x-$2', $s); // (*F) prevents quadratic time without JIT
 	}
 
 
@@ -238,18 +246,31 @@ final class HtmlHelpers
 	 */
 	public static function sanitizeDataBlock(string $s): string
 	{
-		$s = preg_replace('#</(?=script)#i', '<\/', $s);
+		$s = preg_replace('#</(?=script|(*F))#i', '<\/', $s); // (*F) prevents quadratic time without JIT
 		$res = '';
 		$offset = 0;
 		while (($start = strpos($s, '<!--', $offset)) !== false) { // <script> inside a comment makes the browser ignore the next </script>
 			$end = strpos($s, '-->', $start + 4);
 			$end = $end === false ? strlen($s) : $end + 3;
 			$res .= substr($s, $offset, $start - $offset)
-				. preg_replace('#<(?=script)#i', '<\\', substr($s, $start, $end - $start));
+				. preg_replace('#<(?=script|(*F))#i', '<\\', substr($s, $start, $end - $start));
 			$offset = $end;
 		}
 
 		return $res . substr($s, $offset);
+	}
+
+
+	/**
+	 * Sanitizes the whole content of an element that the browser reads as text, so that only its own end tag can end it.
+	 */
+	public static function sanitizeTextContent(string $s, string $name): string
+	{
+		return preg_replace_callback(
+			'#<(?=/(\w++))#',
+			fn($m) => strcasecmp($m[1], $name) === 0 ? '&lt;' : '<',
+			$s,
+		);
 	}
 
 
@@ -589,11 +610,42 @@ final class HtmlHelpers
 
 
 	/**
-	 * Checks if the browser does not parse the content of the element as HTML, only decodes entities in it.
+	 * Checks if the browser reads the content of the element as text and looks only for its end tag. It does so
+	 * in <noscript> when JavaScript is enabled. Content of <script> and <style> has escaping of its own.
 	 */
-	public static function isRcDataElement(string $name): bool
+	public static function isTextElement(string $name): bool
 	{
-		return in_array(strtolower($name), ['textarea', 'title'], true);
+		return in_array(strtolower($name), ['textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed', 'noframes'], true);
+	}
+
+
+	/**
+	 * Returns an empty string instead of a value of a URL attribute that has an unsafe scheme.
+	 */
+	public static function sanitizeUrlAttr(string $s): string
+	{
+		$url = trim(self::decodeAttr($s), "\x00..\x20"); // as browsers do
+		return Latte\Essential\Filters::checkUrl($url) === '' ? '' : $s;
+	}
+
+
+	/**
+	 * Does the text contain a character that cannot be a part of the scheme of a URL?
+	 */
+	public static function endsUrlScheme(string $html): bool
+	{
+		return (bool) preg_match('~[^a-z0-9+.\x00-\x20-]~i', self::decodeAttr($html)); // browsers skip control characters
+	}
+
+
+	/**
+	 * Decodes entities in the value of an attribute. Browsers accept numeric ones without a semicolon too.
+	 */
+	private static function decodeAttr(string $s): string
+	{
+		$s = preg_replace('~&#(?:x[0-9a-f]++|[0-9]++)(?!;)~i', '$0;', $s);
+		$s = preg_replace('~&#(?:x0*+1?[0-9a-f]|0*+(?:[12]?[0-9]|3[01]));~i', "\t", $s); // control characters, PHP leaves them encoded
+		return html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 	}
 
 
@@ -635,19 +687,32 @@ final class HtmlHelpers
 	public static function validateTagChange(mixed $name, ?string $origName = null): string
 	{
 		$name ??= $origName;
+		$origName ??= 'div'; // non-void is default
 		if (!is_string($name)) {
 			throw new Latte\RuntimeException('Tag name must be string, ' . get_debug_type($name) . ' given');
 
 		} elseif (!preg_match('~' . Latte\Compiler\TemplateLexer::ReTagName . '$~DAu', $name)) {
 			throw new Latte\RuntimeException("Invalid tag name '$name'");
 
-		} elseif (self::isVoidElement($name) !== self::isVoidElement($origName ?? 'div') // non-void is default
-			|| in_array(strtolower($name), ['style', 'script'], true)
-			|| self::isRcDataElement($name) !== self::isRcDataElement($origName ?? 'div') // their content is escaped differently
+		} elseif (self::isVoidElement($name) !== self::isVoidElement($origName)
+			|| (strcasecmp($name, $origName) !== 0 && (self::isBoundToName($name) || self::isBoundToName($origName)))
 		) {
 			throw new Latte\RuntimeException("Forbidden: Cannot change element to <$name>");
 		}
 		return $name;
+	}
+
+
+	/**
+	 * Does Latte escape the attributes or the content of the element according to its name written in the template?
+	 */
+	private static function isBoundToName(string $name): bool
+	{
+		$name = strtolower($name);
+		return self::isTextElement($name)
+			|| in_array($name, ['script', 'style', 'object'], true) // attribute data of <object> is a URL
+			|| isset(self::ForeignElements[$name])
+			|| in_array($name, array_merge(...array_values(self::ForeignElements)), true);
 	}
 
 
