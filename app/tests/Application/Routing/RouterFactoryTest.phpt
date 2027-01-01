@@ -73,6 +73,23 @@ final class RouterFactoryTest extends TestCase
 
 
 	/**
+	 * Only these addresses exist, the module's other presenters can't be asked for by their names.
+	 */
+	public function testSecurityTxtValidatorApiRoutes(): void
+	{
+		$routeList = $this->routerFactory->createRouter()->getRouteList();
+		$host = 'https://v1.api.validator.test';
+		$params = ['presenter' => 'SecurityTxtValidatorApiV1:Check', 'action' => 'default', 'host' => 'example.com'];
+		$url = new UrlScript("{$host}/check?host=example.com");
+		Assert::same((string)$url, $routeList->constructUrl($params, $url));
+		Assert::equal($params, $routeList->match(new Request($url)));
+		Assert::same(['presenter' => 'SecurityTxtValidatorApiV1:Homepage', 'action' => 'default'], $routeList->match(new Request(new UrlScript("{$host}/"))));
+		Assert::null($routeList->match(new Request(new UrlScript("{$host}/error"))));
+		Assert::null($routeList->match(new Request(new UrlScript("{$host}/homepage"))));
+	}
+
+
+	/**
 	 * Only the link has the slash encoded, the address with the slash finds the same page, for the presenter to redirect.
 	 */
 	public function testPulseSiteAliasWithPath(): void

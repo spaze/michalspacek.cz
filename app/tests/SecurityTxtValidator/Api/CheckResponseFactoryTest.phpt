@@ -362,6 +362,16 @@ final class CheckResponseFactoryTest extends TestCase
 	}
 
 
+	public function testGetErrorCodes(): void
+	{
+		$codes = $this->responseFactory->getErrorCodes();
+		Assert::same(['not-found', 'too-long', 'http-error'], array_slice($codes, 0, 3));
+		Assert::same(array_values(array_unique($codes)), $codes);
+		Assert::contains('host-not-found', $codes);
+		Assert::notContains('html-page', $codes);
+	}
+
+
 	public function testCreateNotFoundOrCannotFetch(): void
 	{
 		$missing = [404, false, false];

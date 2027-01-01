@@ -51,9 +51,9 @@
 	</div>
 </div>
 <div id="menu">
-	<a n:class="isLinkCurrent() ? current" n:href="Homepage:">Validate by Hostname</a>
-	<a n:class="isLinkCurrent() ? current" n:href="DirectInput:">Validate by Direct Input</a>
-	<a n:if="$accountFeatureEnabled" n:class="isLinkCurrent() ? current, split" n:href="Account:login">Login</a>
+	<a n:class="isLinkCurrent() ? current" n:href=":SecurityTxtValidator:Homepage:">Validate by Hostname</a>
+	<a n:class="isLinkCurrent() ? current" n:href=":SecurityTxtValidator:DirectInput:">Validate by Direct Input</a>
+	<a n:if="$accountFeatureEnabled" n:class="isLinkCurrent() ? current, split" n:href=":SecurityTxtValidator:Account:login">Login</a>
 </div>
 </body>
 </html>
