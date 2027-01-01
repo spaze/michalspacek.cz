@@ -253,6 +253,7 @@ final readonly class SecurityTxtValidator
 	 * more than an apology: it is what this origin last said, and saying so with its age beats saying nothing until
 	 * whoever is holding the host's allowance lets go.
 	 *
+	 * @throws SecurityTxtValidatorHostBeingCheckedException
 	 * @throws SecurityTxtValidatorHostFetchedTooRecentlyException
 	 * @throws CannotCreateDateTimeObjectException
 	 */
@@ -261,6 +262,9 @@ final readonly class SecurityTxtValidator
 		$stale = $this->responseStorage->getNewest($url);
 		$stored = $stale !== null ? $this->getStoredResponse($host, $stale, $now, $fetchAllowedIn, true) : null;
 		if ($stored === null) {
+			if ($this->responseStorage->isBeingFetched($url, $now)) {
+				throw new SecurityTxtValidatorHostBeingCheckedException($host);
+			}
 			// Nothing stored either, so this host was fetched a moment ago with a different port or scheme
 			throw new SecurityTxtValidatorHostFetchedTooRecentlyException($host, $fetchAllowedIn);
 		}

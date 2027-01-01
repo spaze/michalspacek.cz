@@ -603,6 +603,22 @@ final class SecurityTxtValidatorTest extends TestCase
 
 
 	/**
+	 * A running fetch counts as a recent one, so nearly everybody asking meanwhile doesn't even get to the claim. The
+	 * result will be there in a few seconds, not in the half a minute after which the host can be fetched again.
+	 */
+	public function testAVisitorDuringAFetchIsToldItIsRunningNotToWaitForAnotherOne(): void
+	{
+		$this->database->addFetchResult([]); // nothing fresh
+		$this->database->addFetchResult(['fetchTime' => new DateTime($this->dateTime->getNow()->format(DateTimeFormat::MYSQL))]); // the running fetch
+		$this->database->addFetchFieldResult(1); // and it's really running
+		$template = $this->validator->validate('https://example.com');
+		Assert::same(0, $this->fetch->getFetches());
+		Assert::same('<code>example.com</code> is being checked right now, try again in a few seconds', (string)$template->errorMessage);
+		Assert::same([], $this->database->getParamsArrayForQuery('INSERT INTO responses'));
+	}
+
+
+	/**
 	/**
 	 * A fetch of the host under the other allowance can finish between the first read and the claim, and the claim
 	 * cannot collide with a fetch that is over, so the wait is checked once more once the claim is held, leaving the

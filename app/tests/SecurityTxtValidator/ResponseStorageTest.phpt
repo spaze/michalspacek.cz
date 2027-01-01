@@ -170,6 +170,17 @@ final class ResponseStorageTest extends TestCase
 	}
 
 
+	public function testAClaimMeansTheHostIsBeingFetchedUntilItCountsAsAbandoned(): void
+	{
+		$now = new DateTimeImmutable('2025-05-01 12:00:00');
+		$this->database->addFetchFieldResult(1);
+		Assert::true($this->responseStorage->isBeingFetched($this->url(), $now));
+		Assert::false($this->responseStorage->isBeingFetched($this->url('https://example.com:8443'), $now));
+		$params = $this->database->getParamsForQueryContaining('WHERE ascii_host = ? AND default_port_fetch IS NOT NULL AND fetch_time > ?');
+		Assert::same(['example.com', '2025-05-01 11:59:10', 'example.com', '2025-05-01 11:59:10'], $params);
+	}
+
+
 	public function testFillingAClaimTurnsItIntoTheResponseInPlace(): void
 	{
 		$this->database->addInsertId('8'); // the fetcher's build
