@@ -86,6 +86,8 @@ final class RouterFactoryTest extends TestCase
 		Assert::same(['presenter' => 'SecurityTxtValidatorApiV1:Homepage', 'action' => 'default'], $routeList->match(new Request(new UrlScript("{$host}/"))));
 		Assert::null($routeList->match(new Request(new UrlScript("{$host}/error"))));
 		Assert::null($routeList->match(new Request(new UrlScript("{$host}/homepage"))));
+		Assert::same(['presenter' => 'SecurityTxtValidatorApi:Homepage', 'action' => 'default'], $routeList->match(new Request(new UrlScript('https://api.validator.test/'))));
+		Assert::null($routeList->match(new Request(new UrlScript('https://api.validator.test/check'))));
 	}
 
 

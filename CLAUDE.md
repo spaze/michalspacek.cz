@@ -163,9 +163,11 @@ The XML is cached per module and language for a day, and every deploy clears it,
 
 Each version of the `security.txt` validator's public API is a host of its own, starting with `v1.api.securitytxtvalidator.com`, not a part of the path, so a retired version can be dropped from DNS and its requests stop coming. Within a version, fields only get added. Removing one, renaming it or changing what it means takes a new version. New codes of issues and failures can appear within a version too, but a code is never renamed or used for something else.
 
+There's no API at `api.securitytxtvalidator.com`, just a page that says which version is the current one and links to its docs. The menu and the homepage of the `security.txt` validator link to the docs too, so a new version has to be added in all these places.
+
 To retire a version:
 
-1. Answer every request to its host with `410 Gone` right from nginx, in the API's JSON error format, with a message saying which version to use instead. Keep that for a few months, a name that suddenly doesn't resolve looks like an outage.
+1. Answer every request to its host with `410 Gone` right from nginx, in the API's JSON error format, with a message that links to `https://api.securitytxtvalidator.com/`. Keep that for a few months, a name that suddenly doesn't resolve looks like an outage.
 2. Take the host off its certificate, then remove its DNS records right after. With the records gone first, the next renewal would fail for every name on the certificate. Don't leave a record pointing at an address that may be given up one day, whoever gets the address next could answer for the host.
 3. Remove what's left of the host in the repository: its nginx and PHP-FPM configuration, its `app/config/` files, its public directory and its module.
 

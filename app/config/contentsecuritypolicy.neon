@@ -85,6 +85,8 @@ contentSecurityPolicy:
 			@extends: www.*.*
 		securitytxtvalidator.*.*:
 			@extends: www.*.*
+		securitytxtvalidatorapi.*.*:
+			@extends: securitytxtvalidator.*.*
 		securitytxtvalidatorapiv1.*.*:
 			@extends: api.*.*
 		securitytxtvalidatorapiv1.homepage.*:

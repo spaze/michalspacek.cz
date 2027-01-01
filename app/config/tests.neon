@@ -7,6 +7,8 @@ parameters:
 		supported:
 			securitytxtvalidator:
 				en_US: validator.test.
+			securitytxtvalidatorapi:
+				en_US: api.validator.test.
 			securitytxtvalidatorapiv1:
 				en_US: v1.api.validator.test.
 		rootDomainMapping:

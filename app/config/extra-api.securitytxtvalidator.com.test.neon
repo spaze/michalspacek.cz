@@ -1,0 +1,7 @@
+includes:
+	- common-api.securitytxtvalidator.com.neon
+
+parameters:
+	domain:
+		root: securitytxtvalidator.com.test
+		sharedStaticRoot: https://www.michalspacek.cz.test
