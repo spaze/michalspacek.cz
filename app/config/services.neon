@@ -159,6 +159,9 @@ services:
 	- MichalSpacekCz\SecurityTxt\SecurityTxtResponse(dirs: %securityTxtDirs%)
 	securityTxtValidatorFetch: MichalSpacekCz\SecurityTxtValidator\Fetch\SecurityTxtValidatorLambdaFetch(lambdaClient: @securityTxtValidatorLambdaClient, noIpv6: true, userAgent: %securityTxtValidator.userAgent%, timeout: %securityTxtValidator.fetchTimeout%, connectTimeout: %securityTxtValidator.fetchConnectTimeout%, maxAllowedRedirects: %securityTxtValidator.fetchMaxRedirects%)
 	- MichalSpacekCz\SecurityTxtValidator\Account\SecurityTxtValidatorAccount(accountFeatureEnabled: %securityTxtValidator.accountFeatureEnabled%)
+	- MichalSpacekCz\SecurityTxtValidator\Api\CheckResponseFactory(responseTtl: %securityTxtValidator.responseTtl%)
+	- MichalSpacekCz\SecurityTxtValidator\Api\FetchErrorCodes
+	- MichalSpacekCz\SecurityTxtValidator\Api\IssueCodes
 	- MichalSpacekCz\SecurityTxtValidator\Forms\CheckLambdaVersionFormFactory
 	- MichalSpacekCz\SecurityTxtValidator\Forms\ClearCacheFormFactory
 	- MichalSpacekCz\SecurityTxtValidator\Forms\DirectInputFormFactory

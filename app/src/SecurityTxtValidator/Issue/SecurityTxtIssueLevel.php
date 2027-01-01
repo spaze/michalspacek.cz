@@ -3,10 +3,10 @@ declare(strict_types = 1);
 
 namespace MichalSpacekCz\SecurityTxtValidator\Issue;
 
-enum SecurityTxtIssueLevel
+enum SecurityTxtIssueLevel: string
 {
 
-	case Error;
-	case Warning;
+	case Error = 'error';
+	case Warning = 'warning';
 
 }
