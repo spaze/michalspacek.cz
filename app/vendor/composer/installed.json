@@ -426,17 +426,17 @@
         },
         {
             "name": "latte/latte",
-            "version": "v3.1.12",
-            "version_normalized": "3.1.12.0",
+            "version": "v3.1.13",
+            "version_normalized": "3.1.13.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nette/latte.git",
-                "reference": "585b0d43567740336da1116595c4fcab78fcbd18"
+                "reference": "0d8fd7eebbffeb913614c58495260ad76b549002"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nette/latte/zipball/585b0d43567740336da1116595c4fcab78fcbd18",
-                "reference": "585b0d43567740336da1116595c4fcab78fcbd18",
+                "url": "https://api.github.com/repos/nette/latte/zipball/0d8fd7eebbffeb913614c58495260ad76b549002",
+                "reference": "0d8fd7eebbffeb913614c58495260ad76b549002",
                 "shasum": ""
             },
             "require": {
@@ -465,8 +465,8 @@
                 "nette/php-generator": "to use tag {templatePrint}",
                 "nette/utils": "to use filter |webalize"
             },
-            "time": "2026-12-29T10:11:21+00:00",
-            "published-time": "2026-12-29T10:14:01+00:00",
+            "time": "2027-01-01T20:23:35+00:00",
+            "published-time": "2027-01-01T20:27:38+00:00",
             "bin": [
                 "bin/latte-lint"
             ],
@@ -512,23 +512,23 @@
             ],
             "support": {
                 "issues": "https://github.com/nette/latte/issues",
-                "source": "https://github.com/nette/latte/tree/v3.1.12"
+                "source": "https://github.com/nette/latte/tree/v3.1.13"
             },
             "install-path": "../latte/latte"
         },
         {
             "name": "mlocati/ip-lib",
-            "version": "1.22.3",
-            "version_normalized": "1.22.3.0",
+            "version": "1.22.4",
+            "version_normalized": "1.22.4.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/mlocati/ip-lib.git",
-                "reference": "15e7e8f5730612b46044029e688469aec2bd5718"
+                "reference": "0e8d01dcd9c80108da35d07e4aae095f9d557333"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/mlocati/ip-lib/zipball/15e7e8f5730612b46044029e688469aec2bd5718",
-                "reference": "15e7e8f5730612b46044029e688469aec2bd5718",
+                "url": "https://api.github.com/repos/mlocati/ip-lib/zipball/0e8d01dcd9c80108da35d07e4aae095f9d557333",
+                "reference": "0e8d01dcd9c80108da35d07e4aae095f9d557333",
                 "shasum": ""
             },
             "require": {
@@ -538,8 +538,8 @@
                 "ext-pdo_sqlite": "*",
                 "phpunit/phpunit": "^4.8 || ^5.7 || ^6.5 || ^7.5 || ^8.5 || ^9.5"
             },
-            "time": "2026-11-27T15:38:43+00:00",
-            "published-time": "2026-11-27T15:40:46+00:00",
+            "time": "2027-01-01T10:15:49+00:00",
+            "published-time": "2027-01-01T10:17:41+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -577,7 +577,7 @@
             ],
             "support": {
                 "issues": "https://github.com/mlocati/ip-lib/issues",
-                "source": "https://github.com/mlocati/ip-lib/tree/1.22.3"
+                "source": "https://github.com/mlocati/ip-lib/tree/1.22.4"
             },
             "funding": [
                 {

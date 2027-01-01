@@ -7,7 +7,7 @@
 
 namespace Latte\Compiler;
 
-use Latte\CompileException;
+use Latte\{CompileException, Helpers};
 use function in_array, is_array, is_resource, strlen;
 
 
@@ -264,10 +264,10 @@ final class PhpHelpers
 	 * Validates the generated PHP code using the given PHP binary as a linter.
 	 * Throws CompileException if the code contains syntax errors.
 	 */
-	public static function checkCode(string $phpBinary, string $code, string $name): void
+	public static function checkCode(string $phpBinary, string $code, string $name, string $template): void
 	{
 		$process = proc_open(
-			[$phpBinary, '-l', '-n'],
+			[$phpBinary, '-l', '-n', '-d', 'html_errors=0'],
 			[['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
 			$pipes,
 			null,
@@ -280,16 +280,33 @@ final class PhpHelpers
 
 		fwrite($pipes[0], $code);
 		fclose($pipes[0]);
-		$error = stream_get_contents($pipes[1]);
+		$output = stream_get_contents($pipes[1]);
 		if (!proc_close($process)) {
 			return;
+		} elseif (!preg_match('~^(?:Fatal|Parse) error: (.+?) in Standard input code on line (\d+)~ms', $output, $m)) {
+			throw new CompileException('Unable to check that the generated PHP is correct.');
 		}
-		$error = strip_tags(explode("\n", $error)[1]);
-		$position = preg_match('~ on line (\d+)~', $error, $m)
-			? new Position((int) $m[1], 0)
-			: null;
-		$error = preg_replace('~(^Fatal error: | in Standard input code| on line \d+)~', '', $error);
-		throw (new CompileException('Error in generated code: ' . trim($error), $position))
-			->setSource($code, $name);
+		throw self::createCodeException($m[1], (int) $m[2], $code, $name, $template);
+	}
+
+
+	/**
+	 * Creates exception for generated code refused by PHP. It points to the template,
+	 * or to the code itself when the template or the position in it is not known.
+	 */
+	public static function createCodeException(
+		string $message,
+		int $line,
+		string $code,
+		string $name,
+		?string $template,
+		?\Throwable $previous = null,
+	): CompileException
+	{
+		return $template !== null && ($position = Helpers::findSourcePosition($code, $line))
+			? (new CompileException("Error in template: $message", $position, $previous))
+				->setSource($template, $name)
+			: (new CompileException("Error in generated code: $message", new Position($line, 0), $previous))
+				->setSource($code, "$name (compiled)");
 	}
 }

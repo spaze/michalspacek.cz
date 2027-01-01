@@ -32,7 +32,7 @@ final class Filters
 	 */
 	public static function stripHtml(FilterInfo $info, string|Stringable|null $s): string
 	{
-		$info->validate([null, 'html', 'html/attr', 'html/attr/html', 'html/rcdata', 'xml', 'xml/attr'], __FUNCTION__);
+		$info->validate([null, 'html', 'html/attr', 'html/attr/url', 'html/attr/html', 'html/rcdata', 'xml', 'xml/attr'], __FUNCTION__);
 		$s = $info->contentType === 'html/attr/html'
 			? Latte\Runtime\HtmlHelpers::convertHtmlAttrToHtml((string) $s)
 			: (string) $s;
@@ -47,7 +47,7 @@ final class Filters
 	public static function stripTags(FilterInfo $info, string|Stringable|null $s): string
 	{
 		$info->contentType ??= ContentType::Html;
-		$info->validate(['html', 'html/attr', 'html/attr/html', 'html/rcdata', 'xml', 'xml/attr'], __FUNCTION__);
+		$info->validate(['html', 'html/attr', 'html/attr/url', 'html/attr/html', 'html/rcdata', 'xml', 'xml/attr'], __FUNCTION__);
 		return $info->contentType === 'html/attr/html'
 			? Latte\Runtime\HtmlHelpers::escapeAttr(strip_tags(Latte\Runtime\HtmlHelpers::convertHtmlAttrToHtml((string) $s)))
 			: strip_tags((string) $s);
@@ -72,11 +72,7 @@ final class Filters
 		if ($level < 1) {
 			// do nothing
 		} elseif (in_array($info->contentType, [ContentType::Html, ContentType::Xml], true)) {
-			$s = preg_replace_callback('#<(textarea|pre).*?</\1#si', fn($m) => strtr($m[0], " \t\r\n", "\x1F\x1E\x1D\x1A"), $s);
-			if (preg_last_error()) {
-				throw new Latte\RuntimeException(preg_last_error_msg());
-			}
-
+			$s = self::hidePreformatted($s);
 			// (*SKIP) prevents quadratic time on a long run of newlines at the end
 			$s = preg_replace('#(?:^|[\r\n]++(*SKIP))(?=[^\r\n])#', '$0' . $indent, $s);
 			$s = strtr($s, "\x1F\x1E\x1D\x1A", " \t\r\n");
@@ -85,6 +81,29 @@ final class Filters
 		}
 
 		return $s;
+	}
+
+
+	/**
+	 * Replaces whitespace inside <textarea> and <pre> with control characters.
+	 */
+	private static function hidePreformatted(string $s): string
+	{
+		$parts = preg_split('#(</?(?:textarea|pre))#i', $s, flags: PREG_SPLIT_DELIM_CAPTURE); // tags have odd keys
+		$last = array_flip(array_map('strtolower', $parts));
+		$end = null;
+		foreach ($parts as $i => &$part) {
+			if ($i % 2 === 0) {
+				$part = $end ? strtr($part, " \t\r\n", "\x1F\x1E\x1D\x1A") : $part;
+			} elseif ($end) {
+				$end = strtolower($part) === $end ? null : $end;
+			} else {
+				$tag = '</' . strtolower(substr($part, 1));
+				$end = ($last[$tag] ?? 0) > $i ? $tag : null; // an element without the end tag is ignored
+			}
+		}
+
+		return implode('', $parts);
 	}
 
 
@@ -885,6 +904,6 @@ final class Filters
 			? Latte\Runtime\HtmlHelpers::convertHtmlToText((string) $s)
 			: (string) $s;
 
-		return preg_match('~^(?:(?:https?|ftp)://[^@]+(?:/.*)?|(?:mailto|tel|sms):.+|[/?#].*|[^:]+)$~Di', $s) ? $s : '';
+		return preg_match('~^(?:(?:https?|ftp):(?:|//|//[^@]+(?:/.*)?)|(?:mailto|tel|sms):.*|[^:/?#]*[/?#].*|[^:]+)$~Di', $s) ? $s : '';
 	}
 }
