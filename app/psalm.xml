@@ -19,6 +19,11 @@
 			<directory name="../dev-tools" />
 		</ignoreFiles>
 	</projectFiles>
+	<taintAnalysis>
+		<ignoreFiles>
+			<directory name="src/Test" /> <!-- Without this, Psalm thinks the application reads data from the test doubles, because they extend the classes the application uses -->
+		</ignoreFiles>
+	</taintAnalysis>
 	<fileExtensions>
 		<extension name="php"/>
 		<extension name="phpt"/>
