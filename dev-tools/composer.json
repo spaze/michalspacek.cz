@@ -18,7 +18,7 @@
 		"spaze/phpcs-phar": "^4.0",
 		"spaze/phpstan-disallowed-calls": "^4.13",
 		"spaze/phpstan-disallowed-calls-nette": "^3.0",
-		"spaze/psalm-plugin-nette": "^0.1"
+		"spaze/psalm-plugin-nette": "^0.1.1"
 	},
 	"replace": {
 		"symfony/polyfill-uuid": "*"

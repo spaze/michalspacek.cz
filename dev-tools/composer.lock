@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a3c9898119fb3b920172796e55333571",
+    "content-hash": "ed6aa96855f5fe09a92eb460c74e4465",
     "packages": [],
     "packages-dev": [
         {
@@ -2469,25 +2469,25 @@
         },
         {
             "name": "spaze/psalm-plugin-nette",
-            "version": "v0.1.0",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/spaze/psalm-plugin-nette.git",
-                "reference": "1a79cc7fe3266b30f2d7f1cdbf7e9d94e8c4837a"
+                "reference": "e6ad6851b167e4459f9c10a12f0e525449736ddc"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/spaze/psalm-plugin-nette/zipball/1a79cc7fe3266b30f2d7f1cdbf7e9d94e8c4837a",
-                "reference": "1a79cc7fe3266b30f2d7f1cdbf7e9d94e8c4837a",
+                "url": "https://api.github.com/repos/spaze/psalm-plugin-nette/zipball/e6ad6851b167e4459f9c10a12f0e525449736ddc",
+                "reference": "e6ad6851b167e4459f9c10a12f0e525449736ddc",
                 "shasum": ""
             },
             "require": {
-                "nette/neon": "^3.3",
-                "php": "^8.2",
+                "nette/neon": "^3.3.4 || ^4.0",
+                "php": "^8.3",
                 "psalm/psalm-plugin-api": "^0.5"
             },
             "conflict": {
-                "psalm/phar": "<7.12"
+                "psalm/phar": "<7.41"
             },
             "require-dev": {
                 "codeception/codeception": "^5.0",
@@ -2537,10 +2537,10 @@
             ],
             "support": {
                 "issues": "https://github.com/spaze/psalm-plugin-nette/issues",
-                "source": "https://github.com/spaze/psalm-plugin-nette/tree/v0.1.0"
+                "source": "https://github.com/spaze/psalm-plugin-nette/tree/v0.1.1"
             },
-            "time": "2026-11-27T00:14:23+00:00",
-            "published-time": "2026-11-27T00:19:52+00:00"
+            "time": "2026-12-29T04:42:03+00:00",
+            "published-time": "2026-12-29T04:49:02+00:00"
         }
     ],
     "aliases": [],
