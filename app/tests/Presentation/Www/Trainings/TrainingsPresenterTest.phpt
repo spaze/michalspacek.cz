@@ -80,7 +80,6 @@ final class TrainingsPresenterTest extends TestCase
 			'trainingStart' => new DateTime('2025-01-01 09:00:00'),
 			'trainingEnd' => new DateTime('2025-01-01 17:00:00'),
 		] + $this->dataFactory->getDatabaseResultData(self::APPLICATION_ID));
-		$this->database->addFetchFieldResult(0); // Not a visitor blocked for spam
 		$this->database->setFetchFieldDefaultResult(1); // For the status ids
 		$this->database->addFetchPairsResult([]); // Children of the attended status
 		$this->database->addFetchPairsResult([]); // Children of the canceled status
@@ -114,7 +113,6 @@ final class TrainingsPresenterTest extends TestCase
 	{
 		$dateId = 10;
 		$this->session->getSection('training')->set('trainingId', $dateId);
-		$this->database->addFetchFieldResult(0); // Not a visitor blocked for spam
 		$this->database->addFetchResult($this->getTrainingRow());
 		$this->database->addFetchAllResult([
 			[

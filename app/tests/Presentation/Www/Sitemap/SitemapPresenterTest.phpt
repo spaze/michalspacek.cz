@@ -93,7 +93,7 @@ final class SitemapPresenterTest extends TestCase
 		$this->httpRequest->setHeader(FetchMetadataHeader::Mode->value, 'no-cors');
 		$presenter = $this->createPresenter();
 		$presenter->run(new Request('Www:Sitemap', IRequest::Get, ['action' => 'default']));
-		Assert::true($this->resourceIsolationPolicy->isRequestAllowed($presenter));
+		Assert::false($this->resourceIsolationPolicy->shouldRefuse($presenter));
 	}
 
 

@@ -5,7 +5,7 @@ namespace MichalSpacekCz\Application;
 
 use MichalSpacekCz\EasterEgg\CrLfUrlInjections;
 use MichalSpacekCz\Http\ContentSecurityPolicy\CspValues;
-use MichalSpacekCz\Http\FetchMetadata\ResourceIsolationPolicy;
+use MichalSpacekCz\Http\ForbiddenRequests;
 use MichalSpacekCz\Http\SecurityHeaders\SecurityHeaders;
 use MichalSpacekCz\ShouldNotHappenException;
 use MichalSpacekCz\User\UserSessionAdditionalData;
@@ -23,7 +23,7 @@ final readonly class WebApplication
 		private SecurityHeaders $securityHeaders,
 		private Application $application,
 		private CrLfUrlInjections $crLfUrlInjections,
-		private ResourceIsolationPolicy $resourceIsolationPolicy,
+		private ForbiddenRequests $forbiddenRequests,
 		private UserSessionAdditionalData $userSessionAdditionalData,
 		private string $fqdn,
 	) {
@@ -37,7 +37,7 @@ final readonly class WebApplication
 			$this->redirectToCanonicalHost();
 			return;
 		}
-		$this->resourceIsolationPolicy->install();
+		$this->forbiddenRequests->install();
 		$this->application->onResponse[] = function (): void {
 			$this->securityHeaders->sendHeaders();
 		};

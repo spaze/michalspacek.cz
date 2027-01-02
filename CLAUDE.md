@@ -287,6 +287,10 @@ Use `throw new BadRequestException($message, $httpCode)` to abort with an HTTP e
 
 The `$message` is never sent to the client — it goes to the access log only. The HTTP response uses the translated `messages.error.{code}` string. Developer-readable messages in `BadRequestException` are fine.
 
+### Refusing requests to any presenter
+
+A check that refuses requests no matter which presenter they're for, like the one for blocked IP addresses, goes to `ForbiddenRequests`, not to a base presenter. Some presenters don't extend `Www\BasePresenter`, and they would skip the check.
+
 ### JSON responses from presenters
 
 `$this->sendJson($data)` serializes `$data` to JSON and sends it. If the data is already serialized JSON (e.g. coming from a service that returns a JSON string), use `$this->sendJsonString($json)` from `Www\BasePresenter` instead — it sets the content type and sends a `TextResponse`, avoiding a decode/re-encode round-trip.

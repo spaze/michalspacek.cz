@@ -7,6 +7,7 @@ namespace MichalSpacekCz\Http\FetchMetadata;
 
 use DateTime;
 use MichalSpacekCz\Application\UiPresenter;
+use MichalSpacekCz\Http\ForbiddenRequests;
 use MichalSpacekCz\Test\Application\ApplicationPresenter;
 use MichalSpacekCz\Test\Articles\ArticlesMock;
 use MichalSpacekCz\Test\Http\Request;
@@ -14,6 +15,7 @@ use MichalSpacekCz\Test\Http\Response;
 use MichalSpacekCz\Test\NullLogger;
 use MichalSpacekCz\Test\PrivateProperty;
 use MichalSpacekCz\Test\TestCaseRunner;
+use MichalSpacekCz\User\Manager;
 use Nette\Application\Application;
 use Nette\Application\IPresenter;
 use Nette\Application\Request as NetteRequest;
@@ -42,6 +44,7 @@ final class ResourceIsolationPolicyTest extends TestCase
 		private readonly FetchMetadata $fetchMetadata,
 		private readonly ApplicationPresenter $applicationPresenter,
 		private readonly ArticlesMock $articles,
+		private readonly Manager $authenticator,
 	) {
 	}
 
@@ -191,8 +194,8 @@ final class ResourceIsolationPolicyTest extends TestCase
 		$this->httpRequest->setMethod($httpMethod);
 		$presenter = $this->applicationPresenter->createUiPresenter(self::PRESENTER_NAME, 'Foo', 'bar');
 		PrivateProperty::setValue($this->application, 'presenter', $presenter);
-		$resourceIsolationPolicy = new ResourceIsolationPolicy($this->fetchMetadata, $this->httpRequest, $this->application, $readOnly);
-		$resourceIsolationPolicy->install();
+		$resourceIsolationPolicy = new ResourceIsolationPolicy($this->fetchMetadata, $this->httpRequest, $readOnly);
+		new ForbiddenRequests($this->application, $resourceIsolationPolicy, $this->authenticator)->install();
 	}
 
 
