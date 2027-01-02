@@ -41,4 +41,15 @@ enum LocationProblem: string
 		return $this === self::NotFound || $this === self::HtmlPage;
 	}
 
+
+	public function getDescription(): string
+	{
+		return match ($this) {
+			self::NotFound => "There's nothing at the address.",
+			self::HtmlPage => "There's a web page instead of the file.",
+			self::TooLong => "The file is too long.",
+			self::HttpError => 'The request ended with some other HTTP error.',
+		};
+	}
+
 }

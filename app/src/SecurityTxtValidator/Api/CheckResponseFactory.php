@@ -30,7 +30,8 @@ use Uri\WhatWg\Url;
 final readonly class CheckResponseFactory
 {
 
-	private const int VERSION = 1;
+	public const int VERSION = 1;
+
 	private const int MAX_ISSUES = 42; // A badly broken file has fewer, one made to flood the client has thousands
 	private const string RFC_SECTION_URL = 'https://www.rfc-editor.org/rfc/rfc9116#section-';
 
@@ -57,13 +58,13 @@ final readonly class CheckResponseFactory
 	{
 		$result = $response->getResult();
 		return [
-			'version' => self::VERSION,
-			'host' => $url->getHost(),
-			'origin' => $this->getOrigin($url),
-			'checkedAt' => $response->getFetchedAt()->format(DATE_RFC3339),
-			'cached' => $response->getFetchedAgo() !== null,
-			'stale' => $response->isStale(),
-			'nextCheckAt' => $this->getNextCheckAt($response)->format(DATE_RFC3339),
+			ResponseField::Version->getName() => self::VERSION,
+			ResponseField::Host->getName() => $url->getHost(),
+			ResponseField::Origin->getName() => $this->getOrigin($url),
+			ResponseField::CheckedAt->getName() => $response->getFetchedAt()->format(DATE_RFC3339),
+			ResponseField::Cached->getName() => $response->getFetchedAgo() !== null,
+			ResponseField::Stale->getName() => $response->isStale(),
+			ResponseField::NextCheckAt->getName() => $this->getNextCheckAt($response)->format(DATE_RFC3339),
 			...($result instanceof SecurityTxtFetcherException ? $this->getFailure($url->getHost(), $result) : $this->getFile($result)),
 		];
 	}
@@ -102,27 +103,27 @@ final readonly class CheckResponseFactory
 		$signature = $securityTxt->getSignatureVerifyResult();
 		$redirects = [];
 		foreach ($result->getRedirects() as $from => $to) {
-			$redirects[] = ['from' => $from, 'to' => $to->toStrings()];
+			$redirects[] = [ResponseField::RedirectsFrom->getName() => $from, ResponseField::RedirectsTo->getName() => $to->toStrings()];
 		}
 		$contents = $result->getContents();
 		return [
-			'result' => $this->getCheckResult($result)->value,
-			'url' => new SecurityTxtPrintableValue($result->getFinalUrl())->render(),
-			'expires' => $expires === null ? null : [
-				'date' => $expires->getValue(),
-				'inDays' => $expires->inDays(),
-				'expired' => $expires->isExpired(),
+			ResponseField::Result->getName() => $this->getCheckResult($result)->value,
+			ResponseField::Url->getName() => new SecurityTxtPrintableValue($result->getFinalUrl())->render(),
+			ResponseField::Expires->getName() => $expires === null ? null : [
+				ResponseField::ExpiresDate->getName() => $expires->getValue(),
+				ResponseField::ExpiresInDays->getName() => $expires->inDays(),
+				ResponseField::ExpiresExpired->getName() => $expires->isExpired(),
 			],
-			'signature' => $signature === null ? null : [
-				'verified' => false, // The library accepts a signature without having its key too, and doesn't say so
-				'date' => gmdate(DATE_RFC3339, $signature->getDate()->getTimestamp()),
-				'keyId' => $signature->getKeyId(),
-				'fingerprint' => $signature->getKeyFingerprint(),
+			ResponseField::Signature->getName() => $signature === null ? null : [
+				ResponseField::SignatureVerified->getName() => false, // The library accepts a signature without having its key too, and doesn't say so
+				ResponseField::SignatureDate->getName() => gmdate(DATE_RFC3339, $signature->getDate()->getTimestamp()),
+				ResponseField::SignatureKeyId->getName() => $signature->getKeyId(),
+				ResponseField::SignatureFingerprint->getName() => $signature->getKeyFingerprint(),
 			],
-			'fields' => $this->getFields($securityTxt),
+			ResponseField::Fields->getName() => $this->getFields($securityTxt),
 			...$this->getIssues($result),
-			'redirects' => $redirects,
-			...($this->jsonValueFactory->isUtf8($contents) ? ['contents' => $contents] : ['contentsBase64' => base64_encode($contents)]),
+			ResponseField::Redirects->getName() => $redirects,
+			...($this->jsonValueFactory->isUtf8($contents) ? [ResponseField::Contents->getName() => $contents] : [ResponseField::ContentsBase64->getName() => base64_encode($contents)]),
 		];
 	}
 
@@ -169,7 +170,7 @@ final readonly class CheckResponseFactory
 	/**
 	 * Errors first, so the limit can't hide why the file is invalid.
 	 *
-	 * @return array{issueCounts: array{errors: int, warnings: int}, issuesTruncated: bool, issues: list<array<string, string|int|null>>}
+	 * @return array<string, mixed>
 	 * @throws ShouldNotHappenException
 	 */
 	private function getIssues(SecurityTxtCheckHostResult $result): array
@@ -178,9 +179,9 @@ final readonly class CheckResponseFactory
 		$warnings = $this->getLevelIssues(SecurityTxtIssueLevel::Warning, $result, [...$result->getFetchWarnings(), ...$result->getFileWarnings()], $result->getLineWarnings());
 		$issues = [...$errors, ...$warnings];
 		return [
-			'issueCounts' => ['errors' => count($errors), 'warnings' => count($warnings)],
-			'issuesTruncated' => count($issues) > self::MAX_ISSUES,
-			'issues' => array_slice($issues, 0, self::MAX_ISSUES),
+			ResponseField::IssueCounts->getName() => [ResponseField::IssueCountsErrors->getName() => count($errors), ResponseField::IssueCountsWarnings->getName() => count($warnings)],
+			ResponseField::IssuesTruncated->getName() => count($issues) > self::MAX_ISSUES,
+			ResponseField::Issues->getName() => array_slice($issues, 0, self::MAX_ISSUES),
 		];
 	}
 
@@ -215,15 +216,15 @@ final readonly class CheckResponseFactory
 		$correctValue = $violation->getCorrectValue();
 		$specSection = $violation->getSpecSection();
 		return [
-			'level' => $level->value,
-			'code' => $this->issueCodes->getCode($violation),
-			'line' => $line,
-			'lineContents' => $lineContents === null ? null : $this->getText(rtrim($lineContents, "\r\n")),
-			'message' => $violation->getMessage(),
-			'howToFix' => $violation->getHowToFix(),
-			'correctValue' => $correctValue === null ? null : $this->getText($correctValue),
-			'specSection' => $specSection,
-			'specUrl' => $violation->getSpecUrl() ?? ($specSection === null ? null : self::RFC_SECTION_URL . $specSection),
+			ResponseField::IssuesLevel->getName() => $level->value,
+			ResponseField::IssuesCode->getName() => $this->issueCodes->getCode($violation),
+			ResponseField::IssuesLine->getName() => $line,
+			ResponseField::IssuesLineContents->getName() => $lineContents === null ? null : $this->getText(rtrim($lineContents, "\r\n")),
+			ResponseField::IssuesMessage->getName() => $violation->getMessage(),
+			ResponseField::IssuesHowToFix->getName() => $violation->getHowToFix(),
+			ResponseField::IssuesCorrectValue->getName() => $correctValue === null ? null : $this->getText($correctValue),
+			ResponseField::IssuesSpecSection->getName() => $specSection,
+			ResponseField::IssuesSpecUrl->getName() => $violation->getSpecUrl() ?? ($specSection === null ? null : self::RFC_SECTION_URL . $specSection),
 		];
 	}
 
@@ -253,12 +254,12 @@ final readonly class CheckResponseFactory
 					$problem = $locationProblem;
 				}
 				$locations[] = [
-					'url' => $url,
-					'ip' => $location['ip'],
-					'status' => $location['code'],
-					'problem' => $locationProblem->value,
-					'provider' => $location['code'] === IResponse::S403_Forbidden ? $this->getProvider($host, $location['ip'], $location['type']) : null,
-					'redirects' => $location['redirects'],
+					ResponseField::LocationsUrl->getName() => $url,
+					ResponseField::LocationsIp->getName() => $location['ip'],
+					ResponseField::LocationsStatus->getName() => $location['code'],
+					ResponseField::LocationsProblem->getName() => $locationProblem->value,
+					ResponseField::LocationsProvider->getName() => $location['code'] === IResponse::S403_Forbidden ? $this->getProvider($host, $location['ip'], $location['type']) : null,
+					ResponseField::LocationsRedirects->getName() => $location['redirects'],
 				];
 			}
 			if ($problem->isFileMissing()) {
@@ -269,10 +270,20 @@ final readonly class CheckResponseFactory
 			$code = $this->fetchErrorCodes->getCode($e);
 		}
 		return [
-			'result' => $result->value,
-			'error' => ['code' => $code, 'message' => $e->getMessage()],
-			'locations' => $locations,
+			ResponseField::Result->getName() => $result->value,
+			ResponseField::Error->getName() => [ResponseField::ErrorCode->getName() => $code, ResponseField::ErrorMessage->getName() => $e->getMessage()],
+			ResponseField::Locations->getName() => $locations,
 		];
+	}
+
+
+	/**
+	 * @return list<string>
+	 */
+	public function getErrorCodes(): array
+	{
+		$problems = array_filter(LocationProblem::cases(), fn(LocationProblem $problem): bool => $problem === LocationProblem::NotFound || !$problem->isFileMissing());
+		return array_values(array_unique([...array_column($problems, 'value'), ...$this->fetchErrorCodes->getCodes()]));
 	}
 
 

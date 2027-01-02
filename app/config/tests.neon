@@ -4,6 +4,13 @@ parameters:
 		fqdn: www.%domain.root%
 		contentSecurityPolicySelf: "'self'"
 	locales:
+		supported:
+			securitytxtvalidator:
+				en_US: validator.test.
+			securitytxtvalidatorapi:
+				en_US: api.validator.test.
+			securitytxtvalidatorapiv1:
+				en_US: v1.api.validator.test.
 		rootDomainMapping:
 			cz: rizek.test
 			com: burger.test

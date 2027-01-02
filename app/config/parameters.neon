@@ -20,6 +20,10 @@ parameters:
 				en_US: cz
 			securitytxtvalidator:
 				en_US: securitytxtvalidator.com.
+			securitytxtvalidatorapi:
+				en_US: api.securitytxtvalidator.com.
+			securitytxtvalidatorapiv1:
+				en_US: v1.api.securitytxtvalidator.com.
 			upc:
 				en_US: upcwifikeys.com.
 			www:

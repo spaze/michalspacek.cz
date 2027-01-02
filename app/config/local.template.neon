@@ -61,6 +61,10 @@ parameters:
 		supported:
 			securitytxtvalidator:
 				en_US: securitytxtvalidator.com.test.
+			securitytxtvalidatorapi:
+				en_US: api.securitytxtvalidator.com.test.
+			securitytxtvalidatorapiv1:
+				en_US: v1.api.securitytxtvalidator.com.test.
 			upc:
 				en_US: upcwifikeys.com.test.
 		rootDomainMapping:

@@ -21,6 +21,8 @@ final class RouterFactory
 	private const string MODULE_HEARTBLEED = 'Heartbleed';
 	private const string MODULE_PULSE = 'Pulse';
 	private const string MODULE_SECURITYTXTVALIDATOR = 'SecurityTxtValidator';
+	private const string MODULE_SECURITYTXTVALIDATOR_API = 'SecurityTxtValidatorApi';
+	private const string MODULE_SECURITYTXTVALIDATOR_API_V1 = 'SecurityTxtValidatorApiV1';
 	private const string MODULE_UPC = 'UpcKeys';
 	private const string MODULE_WWW = 'Www';
 
@@ -33,6 +35,8 @@ final class RouterFactory
 		self::MODULE_HEARTBLEED => 'heartbleed',
 		self::MODULE_PULSE => 'pulse',
 		self::MODULE_SECURITYTXTVALIDATOR => 'securitytxtvalidator',
+		self::MODULE_SECURITYTXTVALIDATOR_API => 'securitytxtvalidatorapi',
+		self::MODULE_SECURITYTXTVALIDATOR_API_V1 => 'securitytxtvalidatorapiv1',
 		self::MODULE_UPC => 'upc',
 		self::MODULE_WWW => 'www',
 	];
@@ -137,6 +141,15 @@ final class RouterFactory
 
 		$this->initRouterLists($router, self::MODULE_SECURITYTXTVALIDATOR, [
 			new RouterFactoryRoute('[<presenter>][/<action>]', 'Homepage', 'default'),
+		]);
+
+		$this->initRouterLists($router, self::MODULE_SECURITYTXTVALIDATOR_API, [
+			new RouterFactoryRoute(self::ROOT_ONLY, 'Homepage', 'default'),
+		]);
+
+		$this->initRouterLists($router, self::MODULE_SECURITYTXTVALIDATOR_API_V1, [
+			new RouterFactoryRoute(self::ROOT_ONLY, 'Homepage', 'default'),
+			new RouterFactoryRoute('check', 'Check', 'default'),
 		]);
 
 		$this->initRouterLists($router, self::MODULE_UPC, [

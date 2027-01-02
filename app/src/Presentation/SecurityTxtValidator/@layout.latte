@@ -38,6 +38,9 @@
 			and is specified in <a href="https://www.rfc-editor.org/rfc/rfc9116">RFC 9116</a>.
 			You can find more about <code>security.txt</code> at <a href="https://securitytxt.org/">securitytxt.org</a>.
 		</p>
+		<p>
+			Need the result in a program, or in an AI agent? <a n:href=":SecurityTxtValidatorApiV1:Homepage:">Use the API</a>.
+		</p>
 	</div>
 	<div class="container center">
 		<hr>
@@ -51,9 +54,10 @@
 	</div>
 </div>
 <div id="menu">
-	<a n:class="isLinkCurrent() ? current" n:href="Homepage:">Validate by Hostname</a>
-	<a n:class="isLinkCurrent() ? current" n:href="DirectInput:">Validate by Direct Input</a>
-	<a n:if="$accountFeatureEnabled" n:class="isLinkCurrent() ? current, split" n:href="Account:login">Login</a>
+	<a n:class="isLinkCurrent() ? current" n:href=":SecurityTxtValidator:Homepage:">Validate by Hostname</a>
+	<a n:class="isLinkCurrent() ? current" n:href=":SecurityTxtValidator:DirectInput:">Validate by Direct Input</a>
+	<a n:class="isLinkCurrent() ? current" n:href=":SecurityTxtValidatorApiV1:Homepage:">API</a>
+	<a n:if="$accountFeatureEnabled" n:class="isLinkCurrent() ? current, split" n:href=":SecurityTxtValidator:Account:login">Login</a>
 </div>
 </body>
 </html>

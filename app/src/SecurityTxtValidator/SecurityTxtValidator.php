@@ -18,6 +18,7 @@ use MichalSpacekCz\SecurityTxtValidator\Fetch\SecurityTxtValidatorFetch;
 use MichalSpacekCz\SecurityTxtValidator\Issue\SecurityTxtIssueMessageFormatter;
 use MichalSpacekCz\SecurityTxtValidator\Statistics\FileStatistics;
 use MichalSpacekCz\SecurityTxtValidator\Statistics\Statistics;
+use MichalSpacekCz\SecurityTxtValidator\Statistics\StatisticsSource;
 use MichalSpacekCz\SecurityTxtValidator\Statistics\StatisticsVolume;
 use MichalSpacekCz\SecurityTxtValidator\ValidationResult\ValidationResultTemplateParameters;
 use MichalSpacekCz\SecurityTxtValidator\ValidationResult\ValidationResultTemplateParametersEnricher;
@@ -99,7 +100,7 @@ final readonly class SecurityTxtValidator
 		$template->displayUrl = Html::text($host); // Initial value, addHostResponse() will set the URL, if there's no error
 
 		try {
-			$this->addHostResponse($template, $this->checkHost($validatorUrl));
+			$this->addHostResponse($template, $this->checkHost($validatorUrl, StatisticsSource::Web));
 		} catch (SecurityTxtValidatorHostBeingCheckedException) {
 			$this->templateParametersEnricher->addBeingChecked($template, $host);
 		} catch (SecurityTxtValidatorHostFetchedTooRecentlyException $e) {
@@ -159,20 +160,20 @@ final readonly class SecurityTxtValidator
 	 * @throws DateMalformedStringException
 	 * @throws CannotCreateDateTimeObjectException
 	 */
-	public function checkHost(SecurityTxtValidatorUrl $url): HostResponse
+	public function checkHost(SecurityTxtValidatorUrl $url, StatisticsSource $source): HostResponse
 	{
 		$host = $url->getHost();
 		$now = $this->dateTimeFactory->getNow();
 		$freshSince = $now->modify("-{$this->responseTtl}");
 		$result = $this->responseStorage->getNewestSince($url, $freshSince);
 		$fetchAllowedIn = $this->fetchAllowedIn($url, $now);
-		$stored = $result !== null ? $this->getStoredResponse($host, $result, $now, $fetchAllowedIn, false) : null;
+		$stored = $result !== null ? $this->getStoredResponse($host, $result, $now, $fetchAllowedIn, false, $source) : null;
 		if ($stored !== null) {
 			return $stored;
 		}
 
 		if ($fetchAllowedIn !== null) {
-			return $this->getStaleResponse($host, $url, $now, $fetchAllowedIn);
+			return $this->getStaleResponse($host, $url, $now, $fetchAllowedIn, $source);
 		}
 
 		$claimId = $this->responseStorage->claim($url, $now);
@@ -184,7 +185,7 @@ final readonly class SecurityTxtValidator
 		// Read again now that the claim is held: nobody else can be writing this origin, so a response that landed
 		// between the first read and the claim is found here and this one is not fetched on top of it
 		$result = $this->responseStorage->getNewestSince($url, $freshSince);
-		$stored = $result !== null ? $this->getStoredResponse($host, $result, $now, $this->fetchAllowedIn($url, $now, $claimId), false) : null;
+		$stored = $result !== null ? $this->getStoredResponse($host, $result, $now, $this->fetchAllowedIn($url, $now, $claimId), false, $source) : null;
 		if ($stored !== null) {
 			$this->responseStorage->release($claimId);
 			return $stored;
@@ -195,7 +196,7 @@ final readonly class SecurityTxtValidator
 		$fetchAllowedIn = $this->fetchAllowedIn($url, $now, $claimId);
 		if ($fetchAllowedIn !== null) {
 			$this->responseStorage->release($claimId);
-			return $this->getStaleResponse($host, $url, $now, $fetchAllowedIn);
+			return $this->getStaleResponse($host, $url, $now, $fetchAllowedIn, $source);
 		}
 
 		try {
@@ -217,7 +218,7 @@ final readonly class SecurityTxtValidator
 					$this->responseStorage->release($claimId);
 				} else {
 					$this->responseStorage->fill($claimId, $fetchedAt, Json::encode(['error' => $fetcherException]), $e->getFetcherVersion());
-					$this->statistics->increment(StatisticsVolume::Fetched, ...$this->fileStatistics->forFetchFailure($fetcherException));
+					$this->statistics->increment($source, StatisticsVolume::Fetched, ...$this->fileStatistics->forFetchFailure($fetcherException));
 				}
 			} catch (Throwable $cacheFailure) {
 				// Failing to write the response down is ours to deal with, and throwing from here would throw away the
@@ -243,7 +244,7 @@ final readonly class SecurityTxtValidator
 			}
 			throw $e;
 		}
-		$this->statistics->increment(StatisticsVolume::Fetched, ...$this->fileStatistics->forCheckHostResult($checkHostResult));
+		$this->statistics->increment($source, StatisticsVolume::Fetched, ...$this->fileStatistics->forCheckHostResult($checkHostResult));
 		return new HostResponse($checkHostResult, $fetchedAt, null, null, false);
 	}
 
@@ -253,14 +254,18 @@ final readonly class SecurityTxtValidator
 	 * more than an apology: it is what this origin last said, and saying so with its age beats saying nothing until
 	 * whoever is holding the host's allowance lets go.
 	 *
+	 * @throws SecurityTxtValidatorHostBeingCheckedException
 	 * @throws SecurityTxtValidatorHostFetchedTooRecentlyException
 	 * @throws CannotCreateDateTimeObjectException
 	 */
-	private function getStaleResponse(string $host, SecurityTxtValidatorUrl $url, DateTimeImmutable $now, DateInterval $fetchAllowedIn): HostResponse
+	private function getStaleResponse(string $host, SecurityTxtValidatorUrl $url, DateTimeImmutable $now, DateInterval $fetchAllowedIn, StatisticsSource $source): HostResponse
 	{
 		$stale = $this->responseStorage->getNewest($url);
-		$stored = $stale !== null ? $this->getStoredResponse($host, $stale, $now, $fetchAllowedIn, true) : null;
+		$stored = $stale !== null ? $this->getStoredResponse($host, $stale, $now, $fetchAllowedIn, true, $source) : null;
 		if ($stored === null) {
+			if ($this->responseStorage->isBeingFetched($url, $now)) {
+				throw new SecurityTxtValidatorHostBeingCheckedException($host);
+			}
 			// Nothing stored either, so this host was fetched a moment ago with a different port or scheme
 			throw new SecurityTxtValidatorHostFetchedTooRecentlyException($host, $fetchAllowedIn);
 		}
@@ -273,7 +278,7 @@ final readonly class SecurityTxtValidator
 	 *
 	 * @throws CannotCreateDateTimeObjectException
 	 */
-	private function getStoredResponse(string $host, Row $result, DateTimeImmutable $now, ?DateInterval $fetchAllowedIn, bool $isStale): ?HostResponse
+	private function getStoredResponse(string $host, Row $result, DateTimeImmutable $now, ?DateInterval $fetchAllowedIn, bool $isStale, StatisticsSource $source): ?HostResponse
 	{
 		assert(is_string($result->checkResult));
 		assert($result->fetchTime instanceof DateTime);
@@ -284,7 +289,7 @@ final readonly class SecurityTxtValidator
 				$stored = isset($decoded['error'])
 					? $this->securityTxtJson->createFetcherExceptionFromJsonValues($decoded)
 					: $this->securityTxtJson->createCheckHostResultFromJsonValues($decoded);
-				$this->statistics->increment($isStale ? StatisticsVolume::Stale : StatisticsVolume::Cached);
+				$this->statistics->increment($source, $isStale ? StatisticsVolume::Stale : StatisticsVolume::Cached);
 				return new HostResponse($stored, $fetchTime, $now->diff($fetchTime), $fetchAllowedIn, $isStale);
 			}
 			$this->logger->log($host, "Ignoring cached policy, not an array: {$result->checkResult}");
@@ -343,7 +348,7 @@ final readonly class SecurityTxtValidator
 	{
 		$parseStringResult = $this->securityTxtParser->parseString($input);
 		$this->templateParametersEnricher->addFromParseStringResult($templateParameters, $parseStringResult, $input);
-		$this->statistics->increment(StatisticsVolume::Pasted, ...$this->fileStatistics->forParseStringResult($parseStringResult));
+		$this->statistics->increment(StatisticsSource::Web, StatisticsVolume::Pasted, ...$this->fileStatistics->forParseStringResult($parseStringResult));
 	}
 
 }

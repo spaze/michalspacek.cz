@@ -31,10 +31,11 @@ CREATE TABLE `responses` (
 
 CREATE TABLE `statistics` (
   `day` date NOT NULL,
+  `source` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'web',
   `metric` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `bucket` varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `count` int unsigned NOT NULL,
-  PRIMARY KEY (`day`,`metric`,`bucket`)
+  PRIMARY KEY (`day`,`source`,`metric`,`bucket`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `version_check` (

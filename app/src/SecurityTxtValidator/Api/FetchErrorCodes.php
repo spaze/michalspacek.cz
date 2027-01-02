@@ -58,4 +58,13 @@ final readonly class FetchErrorCodes
 		return $code;
 	}
 
+
+	/**
+	 * @return list<string>
+	 */
+	public function getCodes(): array
+	{
+		return array_values(self::CODES);
+	}
+
 }

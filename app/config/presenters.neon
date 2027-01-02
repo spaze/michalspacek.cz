@@ -67,6 +67,10 @@ services:
 	- MichalSpacekCz\Presentation\SecurityTxtValidator\Account\AccountPresenter
 	- MichalSpacekCz\Presentation\SecurityTxtValidator\DirectInput\DirectInputPresenter
 	- MichalSpacekCz\Presentation\SecurityTxtValidator\Homepage\HomepagePresenter
+	- MichalSpacekCz\Presentation\SecurityTxtValidatorApi\Homepage\HomepagePresenter
+	- MichalSpacekCz\Presentation\SecurityTxtValidatorApiV1\Check\CheckPresenter
+	- MichalSpacekCz\Presentation\SecurityTxtValidatorApiV1\Error\ErrorPresenter
+	- MichalSpacekCz\Presentation\SecurityTxtValidatorApiV1\Homepage\HomepagePresenter
 
 	# easteregg module
 	- MichalSpacekCz\Presentation\EasterEgg\Nette\NettePresenter

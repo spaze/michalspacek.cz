@@ -7,6 +7,7 @@ namespace MichalSpacekCz\Http;
 use MichalSpacekCz\Http\FetchMetadata\FetchMetadataHeader;
 use MichalSpacekCz\Presentation\Api\ErrorGeneric\ErrorGenericPresenter as ApiErrorGenericPresenter;
 use MichalSpacekCz\Presentation\Pulse\ErrorGeneric\ErrorGenericPresenter as PulseErrorGenericPresenter;
+use MichalSpacekCz\Presentation\SecurityTxtValidatorApiV1\Error\ErrorPresenter as SecurityTxtValidatorApiV1ErrorPresenter;
 use MichalSpacekCz\Presentation\Www\ErrorGeneric\ErrorGenericPresenter as WwwErrorGenericPresenter;
 use MichalSpacekCz\Presentation\Www\Forbidden\ForbiddenPresenter;
 use MichalSpacekCz\Test\Database\Database;
@@ -101,7 +102,12 @@ final class ForbiddenRequestsTest extends TestCase
 			}
 		}
 		sort($notRefused);
-		Assert::same([ApiErrorGenericPresenter::class, PulseErrorGenericPresenter::class, WwwErrorGenericPresenter::class], $notRefused);
+		Assert::same([
+			ApiErrorGenericPresenter::class,
+			PulseErrorGenericPresenter::class,
+			SecurityTxtValidatorApiV1ErrorPresenter::class,
+			WwwErrorGenericPresenter::class,
+		], $notRefused);
 	}
 
 
@@ -112,6 +118,9 @@ final class ForbiddenRequestsTest extends TestCase
 			$response = $presenter->run(new Request('Foo', IRequest::Get, ['action' => 'bar']));
 		} catch (BadRequestException) {
 			return false;
+		}
+		if ($presenter instanceof ForbiddenResponder) {
+			return $this->httpResponse->getCode() === IResponse::S403_Forbidden;
 		}
 		return $response instanceof ForwardResponse
 			&& $response->getRequest()->getPresenterName() === 'Www:Forbidden'

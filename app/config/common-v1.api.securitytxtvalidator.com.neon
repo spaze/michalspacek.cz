@@ -1,0 +1,11 @@
+application:
+	errorPresenter: SecurityTxtValidatorApiV1:Error
+
+translation:
+	locales:
+		default: en_US
+
+parameters:
+	domain:
+		fqdn: v1.api.%domain.root%
+		contentSecurityPolicySelf: %domain.sharedStaticRoot%

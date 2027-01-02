@@ -52,6 +52,9 @@ final readonly class ForbiddenRequests
 
 	private function refuse(Presenter $presenter, string $message): never
 	{
+		if ($presenter instanceof ForbiddenResponder) {
+			$presenter->sendForbidden();
+		}
 		$presenter->forward(':Www:Forbidden:', ['message' => $message]);
 	}
 

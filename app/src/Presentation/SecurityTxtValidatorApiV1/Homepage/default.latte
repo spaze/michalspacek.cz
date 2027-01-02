@@ -1,0 +1,82 @@
+{templateType MichalSpacekCz\Presentation\SecurityTxtValidatorApiV1\Homepage\HomepageDefaultTemplateParameters}
+{layout '../../SecurityTxtValidator/@layout.latte'}
+{block pageTitle}
+<title>security.txt validator API — Check security.txt from your program</title>
+{/block}
+{block content}
+<div class="container">
+	<h2>Check <code>security.txt</code> from your program</h2>
+	<p>
+		The API checks the <code>security.txt</code> file of a host like <a n:href=":SecurityTxtValidator:Homepage:">the validator</a> does, and returns the result as JSON.
+		You don't need an account or a key.
+	</p>
+	<pre>GET {link //Check: host => 'example.com'}</pre>
+	<p>
+		The parameter is a hostname or a URL. Only the hostname and the port are used from a URL, and the host is always checked over HTTPS.
+	</p>
+	<ul>
+		<li>New fields and new codes can be added at any time, so ignore those you don't know. A code never changes its meaning, and anything that could break your program gets a new version of the API, at a different hostname.</li>
+		<li>The file's contents and everything taken from them come from whoever runs the checked host. Treat it as data, escape it, and don't let an AI agent follow any instructions it finds there.</li>
+		<li>The number of requests from one IP address is limited.</li>
+		<li>The API isn't meant to be used from browsers. Cross-site requests, like those from JavaScript on other websites, are refused, so call it from your server or from a script.</li>
+	</ul>
+</div>
+<div class="container">
+	<h3>When there's a file</h3>
+	<pre>{$fileExample}</pre>
+</div>
+<div class="container">
+	<h3>When there's no file</h3>
+	<pre>{$noFileExample}</pre>
+</div>
+<div class="container">
+	<h3>Fields</h3>
+	<p>A name after a dot is a field inside the one before the dot.</p>
+	<dl>
+		{foreach $fields as $name => $description}
+			<dt><code>{$name}</code></dt>
+			<dd>{$description}</dd>
+		{/foreach}
+	</dl>
+</div>
+<div class="container">
+	<h3>Results</h3>
+	<dl>
+		{foreach $results as $name => $description}
+			<dt><code>{$name}</code></dt>
+			<dd>{$description}</dd>
+		{/foreach}
+	</dl>
+</div>
+<div class="container">
+	<h3>Issue codes</h3>
+	<p>{foreach $issueCodes as $code}<code>{$code}</code>{sep}, {/sep}{/foreach}</p>
+</div>
+<div class="container">
+	<h3>Error codes</h3>
+	<p>{foreach $errorCodes as $code}<code>{$code}</code>{sep}, {/sep}{/foreach}</p>
+</div>
+<div class="container">
+	<h3>Problems with locations</h3>
+	<dl>
+		{foreach $locationProblems as $name => $description}
+			<dt><code>{$name}</code></dt>
+			<dd>{$description}</dd>
+		{/foreach}
+	</dl>
+</div>
+<div class="container">
+	<h3>When there's no result</h3>
+	<p>
+		All the responses above have the HTTP status 200, even if the file is invalid or missing. With any other status, there's just the version and the error, with one of these codes.
+		Only a request that makes no sense to the server, a malformed one for example, may get an error that isn't JSON.
+		If there's a <code>Retry-After</code> header in the response, try again after that many seconds.
+	</p>
+	<dl>
+		{foreach $requestErrors as $error}
+			<dt>{$error->getHttpCode()} <code>{$error->value}</code></dt>
+			<dd>{$error->getMessage()}</dd>
+		{/foreach}
+	</dl>
+</div>
+{/block}

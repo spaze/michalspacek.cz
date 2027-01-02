@@ -167,6 +167,19 @@ final readonly class ResponseStorage
 
 
 	/**
+	 * Whether a fetch of the host is running right now, on any port.
+	 */
+	public function isBeingFetched(SecurityTxtValidatorUrl $url, DateTimeImmutable $now): bool
+	{
+		return $this->database->fetchField(
+			'SELECT 1 FROM responses WHERE ascii_host = ? AND default_port_fetch IS NOT NULL AND fetch_time > ? LIMIT 1',
+			$url->getAsciiHost(),
+			$now->modify("-{$this->fetchAbandonedAfter}"),
+		) !== null;
+	}
+
+
+	/**
 	 * Only while it is still a claim: a write that did go through before its error reached us has turned the row
 	 * into a response, and that stays.
 	 */
