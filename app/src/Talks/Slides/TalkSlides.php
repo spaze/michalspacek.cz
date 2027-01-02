@@ -219,6 +219,7 @@ final class TalkSlides
 
 
 	/**
+	 * @param ArrayHash<*> $slides
 	 * @throws DuplicatedSlideException
 	 * @throws ContentTypeException
 	 * @throws SlideImageUploadFailedException
@@ -257,6 +258,7 @@ final class TalkSlides
 
 
 	/**
+	 * @param ArrayHash<*> $slides
 	 * @param bool $removeFiles Remove old files?
 	 * @throws DuplicatedSlideException
 	 * @throws ContentTypeException
@@ -330,6 +332,8 @@ final class TalkSlides
 
 
 	/**
+	 * @param ArrayHash<*> $updateSlides
+	 * @param ArrayHash<*> $newSlides
 	 * @throws ContentTypeException
 	 * @throws DuplicatedSlideException
 	 * @throws SlideImageUploadFailedException
