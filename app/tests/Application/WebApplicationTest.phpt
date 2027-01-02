@@ -6,11 +6,13 @@ namespace MichalSpacekCz\Application;
 
 use MichalSpacekCz\EasterEgg\CrLfUrlInjections;
 use MichalSpacekCz\Http\FetchMetadata\ResourceIsolationPolicy;
+use MichalSpacekCz\Http\ForbiddenRequests;
 use MichalSpacekCz\Http\SecurityHeaders\SecurityHeaders;
 use MichalSpacekCz\Test\Application\SpyApplication;
 use MichalSpacekCz\Test\Http\Request;
 use MichalSpacekCz\Test\Http\Response;
 use MichalSpacekCz\Test\TestCaseRunner;
+use MichalSpacekCz\User\Manager;
 use MichalSpacekCz\User\UserSessionAdditionalData;
 use Nette\Http\IResponse;
 use Nette\Http\UrlScript;
@@ -31,6 +33,7 @@ final class WebApplicationTest extends TestCase
 		private readonly SecurityHeaders $securityHeaders,
 		private readonly CrLfUrlInjections $crLfUrlInjections,
 		private readonly ResourceIsolationPolicy $resourceIsolationPolicy,
+		private readonly Manager $authenticator,
 		private readonly UserSessionAdditionalData $userSessionAdditionalData,
 	) {
 	}
@@ -67,6 +70,7 @@ final class WebApplicationTest extends TestCase
 		$this->createWebApplication($application)->run();
 
 		Assert::true($application->ran); // a canonical host proceeds to Application::run()
+		Assert::count(1, $application->onPresenter, 'Forbidden requests are checked');
 		Assert::null($this->httpResponse->getRedirectCode());
 		Assert::null($this->httpResponse->getRedirectUrl());
 	}
@@ -80,7 +84,7 @@ final class WebApplicationTest extends TestCase
 			$this->securityHeaders,
 			$application,
 			$this->crLfUrlInjections,
-			$this->resourceIsolationPolicy,
+			new ForbiddenRequests($application, $this->resourceIsolationPolicy, $this->authenticator),
 			$this->userSessionAdditionalData,
 			$this->webApplication->getFqdn(),
 		);

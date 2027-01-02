@@ -116,6 +116,7 @@ services:
 	- MichalSpacekCz\Http\Cookies\Cookies
 	- MichalSpacekCz\Http\FetchMetadata\FetchMetadata
 	- MichalSpacekCz\Http\FetchMetadata\ResourceIsolationPolicy
+	- MichalSpacekCz\Http\ForbiddenRequests
 	- MichalSpacekCz\Http\HttpInput
 	- MichalSpacekCz\Http\Redirections
 	- MichalSpacekCz\Http\Robots\Robots

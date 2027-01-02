@@ -4,9 +4,6 @@ declare(strict_types = 1);
 namespace MichalSpacekCz\Http\FetchMetadata;
 
 use MichalSpacekCz\Application\ActionMethodAttributes;
-use Nette\Application\Application;
-use Nette\Application\IPresenter;
-use Nette\Application\Request as AppRequest;
 use Nette\Application\UI\Presenter;
 use Nette\Http\IRequest;
 use Nette\Utils\Arrays;
@@ -18,37 +15,29 @@ final readonly class ResourceIsolationPolicy
 	public function __construct(
 		private FetchMetadata $fetchMetadata,
 		private IRequest $httpRequest,
-		private Application $application,
 		private bool $reportOnly = false,
 	) {
 	}
 
 
-	public function install(): void
+	/**
+	 * Logs a request that isn't allowed, and lets it through when only reporting.
+	 */
+	public function shouldRefuse(Presenter $presenter): bool
 	{
-		$this->application->onPresenter[] = function (Application $application, IPresenter $presenter): void {
-			if ($presenter instanceof Presenter) {
-				$presenter->onStartup[] = function () use ($presenter): void {
-					if (!$this->isRequestAllowed($presenter)) {
-						$this->logRequest($presenter);
-						if (!$this->reportOnly) {
-							$presenter->forward(':Www:Forbidden:', ['message' => 'messages.forbidden.crossSite']);
-						}
-					}
-				};
-			}
-		};
+		if ($this->isRequestAllowed($presenter)) {
+			return false;
+		}
+		$this->logRequest($presenter);
+		return !$this->reportOnly;
 	}
 
 
 	/**
 	 * Inspired by https://web.dev/articles/fetch-metadata#implementing_a_resource_isolation_policy
 	 */
-	public function isRequestAllowed(Presenter $presenter): bool
+	private function isRequestAllowed(Presenter $presenter): bool
 	{
-		if ($presenter->getRequest()->getMethod() === AppRequest::Forward) {
-			return true;
-		}
 		// Allow requests from browsers which don't send Fetch Metadata
 		if ($this->fetchMetadata->getHeader(FetchMetadataHeader::Site) === null) {
 			return true;

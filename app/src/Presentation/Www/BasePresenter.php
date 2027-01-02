@@ -17,9 +17,7 @@ use MichalSpacekCz\Http\SecurityHeaders\PermissionsPolicy\PermissionsPolicyDirec
 use MichalSpacekCz\Http\SecurityHeaders\PermissionsPolicy\PermissionsPolicyOrigin;
 use MichalSpacekCz\Sitemap\InSitemap;
 use MichalSpacekCz\Templating\DefaultTemplate;
-use MichalSpacekCz\User\Manager;
 use Nette\Application\BadRequestException;
-use Nette\Application\Request;
 use Nette\Application\Responses\TextResponse;
 use Nette\Application\UI\InvalidLinkException;
 use Nette\Application\UI\Presenter;
@@ -36,8 +34,6 @@ abstract class BasePresenter extends Presenter
 	/** @var array<value-of<PermissionsPolicyDirective>, list<PermissionsPolicyOrigin|string>> */
 	private array $permissionsPolicy = [];
 
-	private Manager $authenticator;
-
 	private LocaleLinkGenerator $localeLinkGenerator;
 
 	private ThemeFormFactory $themeFormFactory;
@@ -47,15 +43,6 @@ abstract class BasePresenter extends Presenter
 	private CriticalCssFactory $criticalCssFactory;
 
 	private FourOhFourButFound $fourOhFourButFound;
-
-
-	/**
-	 * @internal
-	 */
-	public function injectAuthenticator(Manager $authenticator): void
-	{
-		$this->authenticator = $authenticator;
-	}
 
 
 	/**
@@ -108,9 +95,6 @@ abstract class BasePresenter extends Presenter
 	{
 		parent::startup();
 		$this->httpResponse->addHeader('Vary', 'Cookie');
-		if ($this->authenticator->isForbidden() && $this->getRequest()->getMethod() !== Request::Forward) {
-			$this->forward(':Www:Forbidden:', ['message' => 'messages.forbidden.spam']);
-		}
 		$this->fourOhFourButFound->sendItMaybe($this);
 	}
 

@@ -82,7 +82,7 @@ final class SitemapPresenterTest extends TestCase
 	{
 		$this->httpRequest->setHeader(FetchMetadataHeader::Site->value, 'cross-site');
 		$this->httpRequest->setHeader(FetchMetadataHeader::Mode->value, 'no-cors');
-		Assert::true($this->resourceIsolationPolicy->isRequestAllowed($this->runPresenter()));
+		Assert::false($this->resourceIsolationPolicy->shouldRefuse($this->runPresenter()));
 	}
 
 
